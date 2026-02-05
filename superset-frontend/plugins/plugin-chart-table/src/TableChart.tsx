@@ -66,6 +66,7 @@ import { formatColumnValue } from './utils/formatValue';
 import { PAGE_SIZE_OPTIONS } from './consts';
 import { updateExternalFormData } from './DataTable/utils/externalAPIs';
 import getScrollBarSize from './DataTable/utils/getScrollBarSize';
+import AdaptiveHeaderLabel from './DataTable/components/AdaptiveHeaderLabel';
 
 type ValueRange = [number, number];
 
@@ -636,7 +637,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                 alignItems: 'flex-end',
               }}
             >
-              <span data-column-name={col.id}>{label}</span>
+              <AdaptiveHeaderLabel label={label} />
               <SortIcon column={col} />
             </div>
           </th>

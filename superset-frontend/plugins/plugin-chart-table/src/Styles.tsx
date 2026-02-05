@@ -111,5 +111,16 @@ export default styled.div`
       text-align: center;
       padding: 1em 0.6em;
     }
+
+    .vertical-header {
+      writing-mode: vertical-rl;
+      transform: rotate(180deg);
+      white-space: nowrap;
+      max-height: 120px;
+    }
+
+    .horizontal-header {
+      white-space: nowrap;
+    }
   `}
 `;
