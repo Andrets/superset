@@ -39,7 +39,9 @@ export type SharedColumnConfigProp =
   | 'horizontalAlign'
   | 'truncateLongCells'
   | 'showCellBars'
-  | 'currencyFormat';
+  | 'currencyFormat'
+  | 'isVerticalOrHorizontal'
+  | 'columnLength';
 
 const d3NumberFormat: ControlFormItemSpec<'Select'> = {
   allowNewOptions: true,
@@ -153,6 +155,27 @@ const currencyFormat: ControlFormItemSpec<'CurrencyControl'> = {
   ),
   debounceDelay: 200,
 };
+
+const isVerticalOrHorizontal: ControlFormItemSpec<'Checkbox'> = {
+  controlType: 'Checkbox',
+  label: t('Vertical orientation'),
+  description: t(
+    'Choose whether to display the chart vertically (checked) or horizontally (unchecked)',
+  ),
+  defaultValue: false,
+  debounceDelay: 200,
+};
+
+const columnLength: ControlFormItemSpec<'InputNumber'> = {
+  controlType: 'InputNumber',
+  label: t('Column length'),
+  description: t('Set the length that the column will be vertical'),
+  width: 120,
+  defaultValue: 0,
+  debounceDelay: 400,
+  validators: [validateNumber],
+};
+
 /**
  * All configurable column formatting properties.
  */
@@ -175,6 +198,8 @@ export const SHARED_COLUMN_CONFIG_PROPS = {
   alignPositiveNegative,
   colorPositiveNegative,
   currencyFormat,
+  isVerticalOrHorizontal,
+  columnLength,
 };
 
 export const DEFAULT_CONFIG_FORM_LAYOUT: ColumnConfigFormLayout = {
@@ -184,6 +209,8 @@ export const DEFAULT_CONFIG_FORM_LAYOUT: ColumnConfigFormLayout = {
       { name: 'horizontalAlign', override: { defaultValue: 'left' } },
     ],
     ['truncateLongCells'],
+    ['isVerticalOrHorizontal'],
+    ['columnLength'],
   ],
   [GenericDataType.Numeric]: [
     {
@@ -196,6 +223,8 @@ export const DEFAULT_CONFIG_FORM_LAYOUT: ColumnConfigFormLayout = {
         ['showCellBars'],
         ['alignPositiveNegative'],
         ['colorPositiveNegative'],
+        ['isVerticalOrHorizontal'],
+        ['columnLength'],
       ],
     },
     {
@@ -213,11 +242,15 @@ export const DEFAULT_CONFIG_FORM_LAYOUT: ColumnConfigFormLayout = {
       { name: 'horizontalAlign', override: { defaultValue: 'left' } },
     ],
     ['d3TimeFormat'],
+    ['isVerticalOrHorizontal'],
+    ['columnLength'],
   ],
   [GenericDataType.Boolean]: [
     [
       'columnWidth',
       { name: 'horizontalAlign', override: { defaultValue: 'left' } },
     ],
+    ['isVerticalOrHorizontal'],
+    ['columnLength'],
   ],
 };
