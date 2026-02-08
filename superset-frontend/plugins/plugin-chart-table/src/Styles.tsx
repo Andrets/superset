@@ -115,12 +115,10 @@ export default styled.div`
     .vertical-header {
       writing-mode: vertical-rl;
       transform: rotate(180deg);
-      white-space: nowrap;
       max-height: 120px;
     }
 
     .horizontal-header {
-      white-space: nowrap;
     }
   `}
 `;
