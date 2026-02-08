@@ -49,6 +49,8 @@ export type TableColumnConfig = {
   colorPositiveNegative?: boolean;
   truncateLongCells?: boolean;
   currencyFormat?: Currency;
+  isVerticalOrHorizontal?: boolean;
+  columnLength?: number;
 };
 
 export interface DataColumnMeta {

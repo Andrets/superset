@@ -461,6 +461,13 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         (isMetric || isRawRecords || isPercentMetric) &&
         getValueRange(key, alignPositiveNegative);
 
+      const verticalOrHorizontal =
+        config.isVerticalOrHorizontal === undefined
+          ? 'horizontal'
+          : config.isVerticalOrHorizontal
+            ? 'vertical'
+            : 'horizontal';
+
       let className = '';
       if (emitCrossFilters && !isMetric) {
         className += ' dt-is-filter';
@@ -637,7 +644,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                 alignItems: 'flex-end',
               }}
             >
-              <AdaptiveHeaderLabel label={label} />
+              <AdaptiveHeaderLabel
+                vertical={verticalOrHorizontal === 'vertical'}
+                columnLength={config.columnLength ? config.columnLength : 0}
+                label={label}
+              />
               <SortIcon column={col} />
             </div>
           </th>

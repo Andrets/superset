@@ -42,7 +42,7 @@ function AdaptiveHeaderLabel({ label }) {
     if (!ref.current) return;
 
     const el = ref.current;
-    const isOverflowing = label.length > 15;
+    const isOverflowing = label.length > 16;
 
     setIsVertical(isOverflowing);
   }, [label]);

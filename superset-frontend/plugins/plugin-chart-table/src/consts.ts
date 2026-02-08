@@ -31,4 +31,4 @@ export const PAGE_SIZE_OPTIONS = formatSelectOptions<number>([
   200,
 ]);
 
-export const MAX_LABEL_LENGTH = 15;
+export const MAX_LABEL_LENGTH = 16;

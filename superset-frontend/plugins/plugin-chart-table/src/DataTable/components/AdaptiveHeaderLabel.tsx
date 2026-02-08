@@ -21,27 +21,28 @@ import { MAX_LABEL_LENGTH } from '../../consts';
 
 export interface AdaptiveHeaderLabelProps {
   label: string;
+  vertical?: boolean;
+  columnLength: number;
 }
 
 export default React.memo(function AdaptiveHeaderLabel({
   label,
+  vertical,
+  columnLength,
 }: AdaptiveHeaderLabelProps) {
   const ref = React.useRef<HTMLSpanElement>(null);
-  const [isVertical, setIsVertical] = React.useState(false);
+  const [isVerticalAuto, setIsVerticalAuto] = React.useState(false);
 
   React.useLayoutEffect(() => {
-    if (!ref.current) return;
-
-    const el = ref.current;
-    const isOverflowing = label.length > MAX_LABEL_LENGTH;
-
-    setIsVertical(isOverflowing);
-  }, [label]);
+    if (vertical === undefined) return;
+    const isOverflowing = vertical ? label.length > columnLength : false;
+    setIsVerticalAuto(isOverflowing);
+  }, [label, vertical, columnLength]);
 
   return (
     <span
       ref={ref}
-      className={isVertical ? 'vertical-header' : 'horizontal-header'}
+      className={isVerticalAuto ? 'vertical-header' : 'horizontal-header'}
       style={{
         display: 'inline-block',
         maxWidth: '100%',

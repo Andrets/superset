@@ -130,6 +130,10 @@ const processColumns = memoizeOne(function processColumns(
       const currency = config.currencyFormat?.symbol
         ? config.currencyFormat
         : savedCurrency;
+      const verticalOrHorizontal =
+        typeof config.isVerticalOrHorizontal === 'boolean'
+          ? config.isVerticalOrHorizontal
+          : 'horizontal';
 
       let formatter;
 
@@ -175,6 +179,7 @@ const processColumns = memoizeOne(function processColumns(
         isNumeric: dataType === GenericDataType.Numeric,
         isMetric,
         isPercentMetric,
+        verticalOrHorizontal,
         formatter,
         config,
       };
