@@ -100,7 +100,6 @@ WEBDRIVER_BASEURL_USER_FRIENDLY = WEBDRIVER_BASEURL
 
 SQLLAB_CTAS_NO_LIMIT = True
 
-TALISMAN_ENABLED = False
 
 #
 # Optionally import superset_config_docker.py (which will have been included on
