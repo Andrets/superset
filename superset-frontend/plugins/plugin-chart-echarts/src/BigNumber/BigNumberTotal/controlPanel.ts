@@ -23,8 +23,10 @@ import {
   D3_TIME_FORMAT_OPTIONS,
   Dataset,
   getStandardizedControls,
+  sections,
 } from '@superset-ui/chart-controls';
 import { headerFontSize, subheaderFontSize } from '../sharedControls';
+import { hideHeader, showHeaderMetrics } from '../../controls';
 
 export default {
   controlPanelSections: [
@@ -38,6 +40,8 @@ export default {
       expanded: true,
       tabOverride: 'data',
       controlSetRows: [
+        [hideHeader],
+        [showHeaderMetrics],
         [
           {
             name: 'subheader',
@@ -130,6 +134,7 @@ export default {
         ],
       ],
     },
+    sections.factsSettingsControls,
   ],
   controlOverrides: {
     y_axis_format: {

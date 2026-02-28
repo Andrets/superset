@@ -22,9 +22,11 @@
  */
 
 import DashboardComponentsRegistry from '../dashboardComponents/DashboardComponentsRegistry';
+import NativeFilterView from '../dashboardComponents/NativeFilterView'
 
 const dashboardComponents = DashboardComponentsRegistry([
   // Here can be added default dashboard components
+  { key: 'NativeFilterView', item: NativeFilterView },
 ]);
 
 export default dashboardComponents;

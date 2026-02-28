@@ -83,6 +83,9 @@ const propTypes = {
   datasetsStatus: PropTypes.oneOf(['loading', 'error', 'complete']),
   isInView: PropTypes.bool,
   emitCrossFilters: PropTypes.bool,
+
+  // custom
+  selectedSelectors: PropTypes.object,
 };
 
 const defaultProps = {
@@ -98,6 +101,7 @@ const SHOULD_UPDATE_ON_PROP_CHANGES = Object.keys(propTypes).filter(
     prop !== 'width' && prop !== 'height' && prop !== 'isComponentVisible',
 );
 const DEFAULT_HEADER_HEIGHT = 22;
+const DEFAULT_METRICS_HEADER_HEIGHT = 22;
 
 const ChartWrapper = styled.div`
   overflow: hidden;
@@ -237,8 +241,17 @@ class Chart extends React.Component {
 
   getChartHeight() {
     const headerHeight = this.getHeaderHeight();
+    const showMetricsSubheader =
+      this.props.formData?.showHeaderMetrics &&
+      !this.props.formData?.hideHeader;
+    const metricsSubheader = showMetricsSubheader
+      ? DEFAULT_METRICS_HEADER_HEIGHT
+      : 0;
     return Math.max(
-      this.state.height - headerHeight - this.state.descriptionHeight,
+      this.state.height -
+        headerHeight -
+        metricsSubheader -
+        this.state.descriptionHeight,
       20,
     );
   }
@@ -353,8 +366,9 @@ class Chart extends React.Component {
         : this.props.formData,
       resultType: 'full',
       resultFormat: format,
-      force: true,
+      force: false,
       ownState: this.props.ownState,
+      stateForExcel: this.props.stateForExcel,
     });
   }
 
@@ -368,6 +382,56 @@ class Chart extends React.Component {
       true,
       this.props.dashboardId,
     );
+  }
+
+  getMetricNames() {
+    let metrics = [];
+    if (this.props.formData?.metric) {
+      metrics.push(this.props.formData.metric.column?.column_name);
+    }
+    if (this.props.formData?.metrics) {
+      metrics = [
+        ...metrics,
+        ...this.props.formData.metrics.map(
+          metric => metric?.column?.column_name,
+        ),
+      ];
+    }
+    if (this.props.formData?.metrics_b) {
+      metrics = [
+        ...metrics,
+        ...this.props.formData.metrics_b.map(
+          metric => metric?.column?.column_name,
+        ),
+      ];
+    }
+    if (this.props.formData?.size) {
+      metrics.push(this.props.formData.size.column?.column_name);
+    }
+
+    if (metrics.length > 0) {
+      const customizeOptionsCodes =
+        this.props?.formData.customizeOptions.externalCodes;
+      const matchedMetrics = metrics.map(name => {
+        const matchedCode = customizeOptionsCodes.find(
+          code => code.ext_code === name,
+        );
+        return matchedCode?.sdesc_ru;
+      });
+      return matchedMetrics.filter(el => !!el);
+    }
+    return metrics;
+  }
+
+  getSliceName(metrics) {
+    const { hideHeader, showHeaderMetrics: showMetrics } = this.props.formData;
+    if (!hideHeader) {
+      return this.props.sliceName;
+    }
+    if (showMetrics) {
+      return metrics.join('; ');
+    }
+    return '';
   }
 
   render() {
@@ -385,7 +449,6 @@ class Chart extends React.Component {
       labelColors,
       sharedLabelColors,
       updateSliceName,
-      sliceName,
       toggleExpandSlice,
       timeout,
       supersetCanExplore,
@@ -403,6 +466,9 @@ class Chart extends React.Component {
       isInView,
       emitCrossFilters,
       logEvent,
+
+      selectedSelectors,
+      selectorsDataLoaded,
     } = this.props;
 
     const { width } = this.state;
@@ -420,6 +486,9 @@ class Chart extends React.Component {
       // eslint-disable-next-line camelcase
       queriesResponse?.map(({ cached_dttm }) => cached_dttm) || [];
     const initialValues = {};
+
+    const { hideHeader, showHeaderMetrics: showMetrics } = formData;
+    const metrics = this.getMetricNames();
 
     return (
       <SliceContainer
@@ -448,7 +517,7 @@ class Chart extends React.Component {
           exportFullCSV={this.exportFullCSV}
           exportFullXLSX={this.exportFullXLSX}
           updateSliceName={updateSliceName}
-          sliceName={sliceName}
+          sliceName={this.getSliceName(metrics)}
           supersetCanExplore={supersetCanExplore}
           supersetCanShare={supersetCanShare}
           supersetCanCSV={supersetCanCSV}
@@ -464,6 +533,7 @@ class Chart extends React.Component {
           width={width}
           height={this.getHeaderHeight()}
         />
+        {showMetrics && !hideHeader && <div>{metrics.join('; ')}</div>}
 
         {/*
           This usage of dangerouslySetInnerHTML is safe since it is being used to render
@@ -518,6 +588,8 @@ class Chart extends React.Component {
             datasetsStatus={datasetsStatus}
             isInView={isInView}
             emitCrossFilters={emitCrossFilters}
+            selectedSelectors={selectedSelectors}
+            selectorsDataLoaded={selectorsDataLoaded}
           />
         </ChartWrapper>
       </SliceContainer>

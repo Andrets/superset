@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import * as React from 'react';
 import {
   JSXElementConstructor,
   ReactElement,
@@ -161,6 +162,11 @@ export interface SelectProps extends BaseSelectProps {
    * True by default.
    * */
   allowSelectAll?: boolean;
+  allowSelectFirstN?: boolean;
+  selectFirstNCount?: number;
+  dropdownMatchSelectWidth?: boolean | number;
+  optionLabelProp?: string;
+  tagRender?: (props: CustomTagProps) => React.ReactElement;
   /**
    * It defines the options of the Select.
    * The options can be static, an array of options.

@@ -33,10 +33,11 @@ import {
   TIME_SERIES_DESCRIPTION_TEXT,
 } from '../../constants';
 import {
+  hideHeader,
   legendSection,
   minorTicks,
   richTooltipSection,
-  seriesOrderSection,
+  seriesOrderSection, showHeaderMetrics,
   showValueSection,
   truncateXAxis,
   xAxisBounds,
@@ -60,6 +61,11 @@ const config: ControlPanelConfig = {
     sections.annotationsAndLayersControls,
     sections.forecastIntervalControls,
     sections.titleControls,
+    {
+      label: t('Display settings'),
+      expanded: true,
+      controlSetRows: [[hideHeader], [showHeaderMetrics]],
+    },
     {
       label: t('Chart Options'),
       expanded: true,

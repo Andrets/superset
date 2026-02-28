@@ -17,7 +17,7 @@
  * under the License.
  */
 import React from 'react';
-import { t } from '@superset-ui/core';
+
 import {
   ControlPanelConfig,
   ControlPanelsContainerProps,
@@ -29,9 +29,17 @@ import {
   getStandardizedControls,
   sections,
   sharedControls,
+  SORT_SERIES_CHOICES,
 } from '@superset-ui/chart-controls';
 import {
-  legendSection,
+  t,
+  validateMaxValue,
+  validateMinValue,
+  validateNumber,
+} from '@superset-ui/core';
+import {
+  legendAdvancedSection,
+  paddingSection,
   minorTicks,
   richTooltipSection,
   seriesOrderSection,
@@ -39,13 +47,20 @@ import {
   truncateXAxis,
   xAxisBounds,
   xAxisLabelRotation,
+  hideHeader,
+  showHeaderMetrics,
+  showXAxisControl,
+  showYAxisControl,
+  yAxisTruncateSection,
+  xAxisTruncateSection,
+  othersSection,
 } from '../../../controls';
 
-import { OrientationType } from '../../types';
 import {
   DEFAULT_FORM_DATA,
   TIME_SERIES_DESCRIPTION_TEXT,
 } from '../../constants';
+import { OrientationType } from '../../types';
 
 const {
   logAxis,
@@ -54,6 +69,8 @@ const {
   yAxisBounds,
   zoomable,
   orientation,
+  sort_series_type,
+  sort_series_ascending,
 } = DEFAULT_FORM_DATA;
 
 function createAxisTitleControl(axis: 'x' | 'y'): ControlSetRow[] {
@@ -154,34 +171,11 @@ function createAxisControl(axis: 'x' | 'y'): ControlSetRow[] {
   return [
     [
       {
-        name: 'x_axis_time_format',
-        config: {
-          ...sharedControls.x_axis_time_format,
-          default: 'smart_date',
-          description: `${D3_TIME_FORMAT_DOCS}. ${TIME_SERIES_DESCRIPTION_TEXT}`,
-          visibility: ({ controls }: ControlPanelsContainerProps) =>
-            isXAxis ? isVertical(controls) : isHorizontal(controls),
-        },
-      },
-    ],
-    [
-      {
         name: xAxisLabelRotation.name,
         config: {
           ...xAxisLabelRotation.config,
           visibility: ({ controls }: ControlPanelsContainerProps) =>
             isXAxis ? isVertical(controls) : isHorizontal(controls),
-        },
-      },
-    ],
-    [
-      {
-        name: 'y_axis_format',
-        config: {
-          ...sharedControls.y_axis_format,
-          label: t('Axis Format'),
-          visibility: ({ controls }: ControlPanelsContainerProps) =>
-            isXAxis ? isHorizontal(controls) : isVertical(controls),
         },
       },
     ],
@@ -255,7 +249,14 @@ function createAxisControl(axis: 'x' | 'y'): ControlSetRow[] {
 
 const config: ControlPanelConfig = {
   controlPanelSections: [
-    sections.echartsTimeSeriesQueryWithXAxisSort,
+    {
+      ...sections.echartsTimeSeriesQueryWithXAxisSortAndMultiSort,
+      controlSetRows: [
+        ['x_axis_substitute'],
+        ...sections.echartsTimeSeriesQueryWithXAxisSortAndMultiSort
+          .controlSetRows,
+      ],
+    },
     sections.advancedAnalyticsControls,
     sections.annotationsAndLayersControls,
     sections.forecastIntervalControls,
@@ -293,12 +294,70 @@ const config: ControlPanelConfig = {
       ],
     },
     {
+      label: t('Display settings'),
+      expanded: true,
+      controlSetRows: [[hideHeader], [showHeaderMetrics]],
+    },
+    {
       label: t('Chart Options'),
       expanded: true,
       controlSetRows: [
-        ...seriesOrderSection,
+        [
+          <ControlSubSectionHeader>
+            {t('Series Order')}
+          </ControlSubSectionHeader>,
+        ],
+        [
+          {
+            name: 'sort_series_type',
+            config: {
+              type: 'SelectControl',
+              freeForm: false,
+              label: t('Sort Series By'),
+              choices: SORT_SERIES_CHOICES,
+              default: sort_series_type,
+              renderTrigger: true,
+              description: t(
+                'Based on what should series be ordered on the chart and legend',
+              ),
+            },
+          },
+        ],
+        [
+          {
+            name: 'sort_series_ascending',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Sort Series Ascending'),
+              default: sort_series_ascending,
+              renderTrigger: true,
+              description: t('Sort series in ascending order'),
+            },
+          },
+        ],
         ['color_scheme'],
         ...showValueSection,
+        [
+          {
+            name: 'minBarPercent',
+            config: {
+              type: 'TextControl',
+              label: t('Порог минимального значения на графике(%)'),
+              renderTrigger: true,
+              default: 0,
+              description: t(
+                'Hide value labels on bars that are less than this percentage of their series total. Enter a number between 0 and 100.',
+              ),
+              // validators: [
+              //   validateNumber,
+              //   (v) => validateMinValue(v, 0),
+              //   (v) => validateMaxValue(v, 100),
+              // ],
+              visibility: ({ controls }: ControlPanelsContainerProps) =>
+                Boolean(controls?.show_value?.value),
+            },
+          },
+        ],
         [minorTicks],
         [
           {
@@ -312,13 +371,43 @@ const config: ControlPanelConfig = {
             },
           },
         ],
-        ...legendSection,
+        ...legendAdvancedSection,
+        ...paddingSection,
+        [
+          {
+            name: 'x_axis_time_format',
+            config: {
+              ...sharedControls.x_axis_time_format,
+              default: 'smart_date',
+              description: `${D3_TIME_FORMAT_DOCS}. ${TIME_SERIES_DESCRIPTION_TEXT}`,
+            },
+          },
+        ],
+        [
+          {
+            name: 'y_axis_format',
+            config: {
+              ...sharedControls.y_axis_format,
+              label: t('Axis Format'),
+            },
+          },
+        ],
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
+        [showXAxisControl],
+        ...xAxisTruncateSection,
         ...createAxisControl('x'),
         ...richTooltipSection,
         [<ControlSubSectionHeader>{t('Y Axis')}</ControlSubSectionHeader>],
+        [showYAxisControl],
+        ...yAxisTruncateSection,
         ...createAxisControl('y'),
       ],
+    },
+    sections.factsSettingsControls,
+    {
+      label: t('Others'),
+      expanded: true,
+      controlSetRows: othersSection,
     },
   ],
   formDataOverrides: formData => ({

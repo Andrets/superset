@@ -23,10 +23,12 @@ import {
   D3_FORMAT_DOCS,
   D3_TIME_FORMAT_OPTIONS,
   getStandardizedControls,
+  sections,
   temporalColumnMixin,
 } from '@superset-ui/chart-controls';
 import React from 'react';
 import { headerFontSize, subheaderFontSize } from '../sharedControls';
+import { hideHeader, showHeaderMetrics } from '../../controls';
 
 const config: ControlPanelConfig = {
   controlPanelSections: [
@@ -39,6 +41,11 @@ const config: ControlPanelConfig = {
         ['metric'],
         ['adhoc_filters'],
       ],
+    },
+    {
+      label: t('Display settings'),
+      expanded: true,
+      controlSetRows: [[hideHeader], [showHeaderMetrics]],
     },
     {
       label: t('Options'),
@@ -274,6 +281,7 @@ const config: ControlPanelConfig = {
         ],
       ],
     },
+    sections.factsSettingsControls,
   ],
   controlOverrides: {
     y_axis_format: {

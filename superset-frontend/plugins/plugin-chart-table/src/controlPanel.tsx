@@ -44,6 +44,8 @@ import {
   ColumnMeta,
   defineSavedMetrics,
   getStandardizedControls,
+  sections,
+  D3_FORMAT_OPTIONS,
 } from '@superset-ui/chart-controls';
 
 import { PAGE_SIZE_OPTIONS } from './consts';
@@ -121,8 +123,8 @@ const percentMetricsControl: typeof sharedControls.metrics = {
   label: t('Percentage metrics'),
   description: t(
     'Select one or many metrics to display, that will be displayed in the percentages of total. ' +
-      'Percentage metrics will be calculated only from data within the row limit. ' +
-      'You can use an aggregation function on a column or write custom SQL to create a percentage metric.',
+    'Percentage metrics will be calculated only from data within the row limit. ' +
+    'You can use an aggregation function on a column or write custom SQL to create a percentage metric.',
   ),
   visibility: isAggMode,
   resetOnHide: false,
@@ -227,8 +229,8 @@ const config: ControlPanelConfig = {
               ) => ({
                 columns: datasource?.columns[0]?.hasOwnProperty('filterable')
                   ? (datasource as Dataset)?.columns?.filter(
-                      (c: ColumnMeta) => c.filterable,
-                    )
+                    (c: ColumnMeta) => c.filterable,
+                  )
                   : datasource?.columns,
                 savedMetrics: defineSavedMetrics(datasource),
                 // current active adhoc metrics
@@ -325,7 +327,7 @@ const config: ControlPanelConfig = {
             config: {
               type: 'CheckboxControl',
               label: t('Sort descending'),
-              default: true,
+              default: false,
               description: t(
                 'If enabled, this control sorts the results/values descending, otherwise it sorts the results ascending.',
               ),
@@ -367,6 +369,36 @@ const config: ControlPanelConfig = {
               clearable: false,
               choices: D3_TIME_FORMAT_OPTIONS,
               description: t('D3 time format for datetime columns'),
+            },
+          },
+        ],
+        [
+          {
+            name: 'table_value_format',
+            config: {
+              type: 'SelectControl',
+              freeForm: true,
+              renderTrigger: true,
+              label: t('Value format'),
+              default: D3_FORMAT_OPTIONS[0][0],
+              choices: D3_FORMAT_OPTIONS,
+              description: t('Value format'),
+            },
+          },
+        ],
+        [
+          {
+            name: 'table_tooltip_value_format',
+            config: {
+              type: 'SelectControl',
+              freeForm: true,
+              renderTrigger: true,
+              label: t('Tooltip value format'),
+              default: '',
+              choices: D3_FORMAT_OPTIONS,
+              description: t(
+                'Default D3 format for numeric cell tooltips. Used when a column-specific tooltip format is not set.',
+              ),
             },
           },
         ],
@@ -453,6 +485,30 @@ const config: ControlPanelConfig = {
         ],
         [
           {
+            name: 'pin_first_row',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Pin first row'),
+              default: false,
+              description: t('Pin first row of the table'),
+              renderTrigger: true,
+            },
+          },
+        ],
+        [
+          {
+            name: 'pin_first_col',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Pin first column'),
+              default: false,
+              description: t('Pin first column of the table'),
+              renderTrigger: true,
+            },
+          },
+        ],
+        [
+          {
             name: 'column_config',
             config: {
               type: 'ColumnConfigControl',
@@ -499,14 +555,14 @@ const config: ControlPanelConfig = {
                 const numericColumns =
                   Array.isArray(colnames) && Array.isArray(coltypes)
                     ? colnames
-                        .filter(
-                          (colname: string, index: number) =>
-                            coltypes[index] === GenericDataType.Numeric,
-                        )
-                        .map(colname => ({
-                          value: colname,
-                          label: verboseMap[colname] ?? colname,
-                        }))
+                      .filter(
+                        (colname: string, index: number) =>
+                          coltypes[index] === GenericDataType.Numeric,
+                      )
+                      .map(colname => ({
+                        value: colname,
+                        label: verboseMap[colname] ?? colname,
+                      }))
                     : [];
                 return {
                   removeIrrelevantConditions: chartStatus === 'success',
@@ -517,8 +573,47 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        [
+          {
+            name: 'column_index_config',
+            config: {
+              type: 'ColumnIndexConfigControl',
+              label: t('Column index configuration'),
+              description: t(
+                'Configure columns by index: text alignment, font weight, formatting, conditional formatting, and borders',
+              ),
+              renderTrigger: true,
+              default: [],
+              shouldMapStateToProps() {
+                return true;
+              },
+              mapStateToProps(explore, _, chart) {
+                return {
+                  queryResponse: chart?.queriesResponse?.[0] as
+                    | ChartDataResponseResult
+                    | undefined,
+                };
+              },
+            },
+          },
+        ],
+        // [
+        //   {
+        //     name: 'colsToDrop',
+        //     config: {
+        //       type: 'ColsToDropControl',
+        //       label: t('Columns to hide'),
+        //       description: t(
+        //         'Indices of columns to hide, e.g. 1, 4, 6, 8. Click on a tag to remove it.',
+        //       ),
+        //       default: [],
+        //       renderTrigger: true,
+        //     },
+        //   },
+        // ],
       ],
     },
+    sections.factsSettingsControls,
   ],
   formDataOverrides: formData => ({
     ...formData,

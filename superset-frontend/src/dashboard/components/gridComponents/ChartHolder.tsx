@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ResizeCallback, ResizeStartCallback } from 're-resizable';
 import cx from 'classnames';
 import { useSelector } from 'react-redux';
@@ -37,6 +37,8 @@ import {
   GRID_MIN_COLUMN_COUNT,
   GRID_MIN_ROW_UNITS,
 } from 'src/dashboard/util/constants';
+import { periodValueType } from '../nativeFilters/constants';
+import { formatFulldesc } from '../nativeFilters/FilterBar/utils';
 
 export const CHART_MARGIN = 32;
 
@@ -104,6 +106,9 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
   const { chartId } = component.meta;
   const isFullSize = fullSizeChartId === chartId;
 
+  const { lastNOptions } = useSelector(
+    (state: RootState) => state.customizeOptions,
+  );
   const focusHighlightStyles = useFilterFocusHighlightStyles(chartId);
   const dashboardState = useSelector(
     (state: RootState) => state.dashboardState,
@@ -242,6 +247,329 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
     }));
   }, []);
 
+  const { selectors, selectorsInfoLoaded, groupsEnabled } = useSelector(
+    state => state.selectors,
+  );
+  const customizeOptions = useSelector(
+    (state: RootState) => state.customizeOptions,
+  );
+
+  const {
+    orders: { selectedValue: selectedOrder },
+    companies: { selectedValue: selectedCompany },
+  } = useSelector((state: RootState) => state.orders);
+
+  const { dashboard_title: dashboardTitle } = useSelector(
+    (state: RootState) => state.dashboardInfo,
+  );
+
+  const isPeriodSelectorActive = selectors.period.isActive;
+  const periodSelectorValue = isPeriodSelectorActive
+    ? selectors.period.selectedOptions?.value || 'last_month'
+    : 'No selector';
+  const periodType = selectors.period.isValueCustom
+    ? periodValueType.custom
+    : periodValueType.predefined;
+  const selectedPeriod = {
+    value: periodSelectorValue,
+    type: periodType,
+  };
+
+  const isMarketSelectorActive = selectors.market.isActive;
+  const marketSelectorValue = isMarketSelectorActive
+    ? Array.isArray(selectors.market.selectedOptions)
+      ? selectors.market.selectedOptions.map(opt => opt.value)
+      : selectors.market.selectedOptions?.value || 'No selector'
+    : 'No selector';
+  const selectedMarket = !Array.isArray(marketSelectorValue)
+    ? [marketSelectorValue]
+    : marketSelectorValue;
+
+  const isProductSelectorActive = selectors.product.isActive;
+  const productSelectedOptions = isProductSelectorActive
+    ? selectors.product.selectedOptions
+    : null;
+  const selectedProducts = Array.isArray(productSelectedOptions)
+    ? productSelectedOptions?.map(
+        option =>
+          // option.productMode === 'basic' ? option.fullTitle :
+          option.value,
+      )
+    : productSelectedOptions
+      ? [
+          // productSelectedOptions.productMode === 'basic'
+          //   ? productSelectedOptions.fullTitle
+          //   :
+          productSelectedOptions.value,
+        ]
+      : ['No selector'];
+
+  const productMode = Array.isArray(productSelectedOptions)
+    ? productSelectedOptions[0]?.productMode
+    : productSelectedOptions?.productMode;
+  const basicSelectedProducts =
+    productMode !== 'basic'
+      ? ['No selector']
+      : Array.isArray(productSelectedOptions)
+        ? productSelectedOptions?.map(
+            option =>
+              option?.containedProducts?.map(prod => ({
+                PROD_NAME: prod.name,
+                PROD_LEVEL: prod.level,
+                PROD_LEVEL_NAME: prod.type,
+                PROD_HIER_LEVEL: option.hierarchyId,
+              })),
+          )
+        : productSelectedOptions
+          ? [
+              productSelectedOptions.containedProducts?.map(prod => ({
+                PROD_NAME: prod.name,
+                PROD_LEVEL: prod.level,
+                PROD_LEVEL_NAME: prod.type,
+                PROD_HIER_LEVEL: productSelectedOptions.hierarchyId,
+              })),
+            ]
+          : ['No selector'];
+
+  const isComparisonPeriodSelectorActive = selectors.comparisonPeriod.isActive;
+  const comparisonPeriodSelectorValue = isComparisonPeriodSelectorActive
+    ? selectors.comparisonPeriod.selectedOptions?.value || ''
+    : 'No selector';
+  const comparisonPeriodType = selectors.comparisonPeriod.isValueCustom
+    ? periodValueType.custom
+    : periodValueType.predefined;
+  const selectedComparisonPeriod = {
+    value: comparisonPeriodSelectorValue,
+    type: comparisonPeriodType,
+  };
+
+  const isMarket100SelectorActive = selectors.marketAll.isActive;
+  const market100SelectorValue = isMarket100SelectorActive
+    ? Array.isArray(selectors.marketAll.selectedOptions)
+      ? selectors.marketAll.selectedOptions.map(opt => opt.value)
+      : selectors.marketAll.selectedOptions?.value || 'No selector'
+    : 'No selector';
+  const selected100Markets = !Array.isArray(market100SelectorValue)
+    ? [market100SelectorValue]
+    : market100SelectorValue;
+
+  const isProduct100SelectorActive = selectors.productAll.isActive;
+  const product100SelectedOptions = isProduct100SelectorActive
+    ? selectors.productAll.selectedOptions
+    : null;
+  const selected100Products = Array.isArray(product100SelectedOptions)
+    ? product100SelectedOptions?.map(
+        option =>
+          // option.productMode === 'basic' ? option.fullTitle :
+          option.value,
+      )
+    : product100SelectedOptions
+      ? [
+          // product100SelectedOptions.productMode === 'basic'
+          //   ? product100SelectedOptions.fullTitle
+          //   :
+          product100SelectedOptions.value,
+        ]
+      : ['No selector'];
+
+  const product100Mode = Array.isArray(product100SelectedOptions)
+    ? product100SelectedOptions[0]?.productMode
+    : product100SelectedOptions?.productMode;
+  const basicSelected100Products =
+    product100Mode !== 'basic'
+      ? ['No selector']
+      : Array.isArray(product100SelectedOptions)
+        ? product100SelectedOptions?.map(
+            option =>
+              option?.containedProducts?.map(prod => ({
+                PROD_NAME: prod.name,
+                PROD_LEVEL: prod.level,
+                PROD_LEVEL_NAME: prod.type,
+                PROD_HIER_LEVEL: option.hierarchyId,
+              })),
+          )
+        : product100SelectedOptions
+          ? [
+              product100SelectedOptions.containedProducts?.map(prod => ({
+                PROD_NAME: prod.name,
+                PROD_LEVEL: prod.level,
+                PROD_LEVEL_NAME: prod.type,
+                PROD_HIER_LEVEL: product100SelectedOptions.hierarchyId,
+              })),
+            ]
+          : ['No selector'];
+
+  // const isFactSelectorActive = selectors.facts.isActive;
+
+  // const { datasource_type, datasource_id, row_id, column } =
+  //   selectors.facts.selectedDict;
+  const selectedFact =
+    // isFactSelectorActive
+    //   ? {
+    //       datasource_type: datasource_type || 'table',
+    //       datasource_id: datasource_id || 18,
+    //       row_id: row_id || 1,
+    //       column: column || 'sdesc_ru',
+    //     }
+    //   :
+    'No selector';
+
+  const selectedMarketsLabels = Array.isArray(selectors.market.selectedOptions)
+    ? selectors.market.selectedOptions.map((el: any) => el.label)
+    : [selectors.market.selectedOptions?.label];
+  const selectedMarketsLabels100 = Array.isArray(
+    selectors.marketAll.selectedOptions,
+  )
+    ? selectors.marketAll.selectedOptions.map((el: any) => el.label)
+    : [selectors.marketAll.selectedOptions?.label];
+
+  const selectedProductsLabels = Array.isArray(
+    selectors.product.selectedOptions,
+  )
+    ? selectors.product.selectedOptions.map(
+        (el: any) => el.fullTitle || el.label,
+      )
+    : [
+        selectors.product.selectedOptions?.fullTitle ||
+          selectors.product.selectedOptions?.label,
+      ];
+
+  const selectedProductsLabels100 = Array.isArray(
+    selectors.productAll.selectedOptions,
+  )
+    ? selectors.productAll.selectedOptions.map(
+        (el: any) => el.fullTitle || el.label,
+      )
+    : [
+        selectors.productAll.selectedOptions?.fullTitle ||
+          selectors.productAll.selectedOptions?.label,
+      ];
+
+  const selectedSelectorsForSorting = {
+    selectedMarkets: selectedMarketsLabels,
+    selectedProducts: groupsEnabled
+      ? customizeOptions.productGroupOptions.groups.map(g => g.name)
+      : selectedProductsLabels,
+    selectedMarkets100: selectedMarketsLabels100,
+    selectedProducts100: selectedProductsLabels100,
+  };
+
+  const activeSelectors = Object.values(selectors).filter(
+    selector => selector.isActive,
+  );
+  // отфильтровываем факты т.к. в новой концепции они используются по-другому
+  // TODO: перерабоать
+  const allActiveSelectorsHaveValues = activeSelectors
+    .filter(selector => selector.name !== 'Fact')
+    .every(selector =>
+      Array.isArray(selector.selectedOptions)
+        ? selector.selectedOptions
+            .map(opt => opt.value)
+            .filter(val => val !== undefined).length > 0
+        : selector.selectedOptions?.value !== null &&
+          selector.selectedOptions?.value !== '',
+    );
+  const selectorsDataLoaded =
+    selectorsInfoLoaded &&
+    (activeSelectors.length === 0 ||
+      (activeSelectors.length > 0 && allActiveSelectorsHaveValues));
+
+  const rlsRestrictions = { column: 'order_id', value: selectedOrder?.value };
+
+  const fullSelectedMarkets = isMarketSelectorActive
+    ? Array.isArray(selectors.market.selectedOptions)
+      ? selectors.market.selectedOptions.map(opt => ({
+          key: opt.value,
+          label: formatFulldesc(opt.label, { type: 'full' }),
+        }))
+      : [
+          {
+            key: selectors.market.selectedOptions?.value,
+            label: formatFulldesc(selectors.market.selectedOptions?.label, {
+              type: 'full',
+            }),
+          },
+        ]
+    : [];
+
+  const fullSelectedProducts = Array.isArray(productSelectedOptions)
+    ? productSelectedOptions?.map(opt => ({
+        key: opt.value,
+        label: formatFulldesc(opt.title, lastNOptions.chartLevel),
+      }))
+    : productSelectedOptions
+      ? [
+          {
+            key: productSelectedOptions.value,
+            label: formatFulldesc(
+              productSelectedOptions.title,
+              lastNOptions.chartLevel,
+            ),
+          },
+        ]
+      : [];
+
+  const fullSelected100Markets = isMarket100SelectorActive
+    ? Array.isArray(selectors.marketAll.selectedOptions)
+      ? selectors.marketAll.selectedOptions.map(opt => ({
+          key: opt.value,
+          label: formatFulldesc(opt.label, { type: 'full' }),
+        }))
+      : [
+          {
+            key: selectors.marketAll.selectedOptions?.value,
+            label: formatFulldesc(selectors.marketAll.selectedOptions?.label, {
+              type: 'full',
+            }),
+          },
+        ]
+    : [];
+
+  const fullSelected100Products = Array.isArray(product100SelectedOptions)
+    ? product100SelectedOptions?.map(opt => ({
+        key: opt.value,
+        label: formatFulldesc(opt.title, { type: 'full' }),
+      }))
+    : product100SelectedOptions
+      ? [
+          {
+            key: product100SelectedOptions.value,
+            label: formatFulldesc(product100SelectedOptions.title, {
+              type: 'full',
+            }),
+          },
+        ]
+      : [];
+
+  const korusExportInfo = {
+    dashboard: {
+      title: dashboardTitle || '',
+    },
+    chart: {
+      title: component.meta.sliceName || '',
+    },
+    company: {
+      title: selectedCompany?.label || '',
+    },
+    order: {
+      title: selectedOrder?.label || '',
+    },
+    selected_selectors: {
+      products: {
+        items: fullSelectedProducts,
+      },
+      products_100: {
+        items: fullSelected100Products,
+      },
+      markets: {
+        items: fullSelectedMarkets,
+      },
+      markets_100: {
+        items: fullSelected100Markets,
+      },
+    },
+  };
+
   return (
     <Draggable
       component={component}
@@ -315,6 +643,20 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
               setControlValue={handleExtraControl}
               extraControls={extraControls}
               isInView={isInView}
+              selectedPeriod={selectedPeriod}
+              selectedMarket={selectedMarket}
+              selected100Markets={selected100Markets}
+              selectedComparisonPeriod={selectedComparisonPeriod}
+              selectedProducts={selectedProducts}
+              selected100Products={selected100Products}
+              selectedFact={selectedFact}
+              customizeOptions={customizeOptions}
+              selectedSelectorsForSorting={selectedSelectorsForSorting}
+              selectorsDataLoaded={selectorsDataLoaded}
+              rlsRestrictions={rlsRestrictions}
+              korusExportInfo={korusExportInfo}
+              basicSelectedProducts={basicSelectedProducts}
+              basicSelected100Products={basicSelected100Products}
             />
             {editMode && (
               <HoverMenu position="top">

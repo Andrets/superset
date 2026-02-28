@@ -47,12 +47,7 @@ export default React.memo(function ColumnConfigItem({
       )}
       trigger="click"
       placement="right"
-      overlayInnerStyle={{
-        width,
-        height,
-        overflowY: 'visible',
-        overflowX: 'hidden',
-      }}
+      overlayInnerStyle={{ width, height }}
       overlayClassName="column-config-popover"
     >
       <div

@@ -19,8 +19,8 @@
 
 import { css, styled } from '@superset-ui/core';
 
-export default styled.div`
-  ${({ theme }) => css`
+export default styled.div<{ pinFirstCol?: boolean; pinFirstRow?: boolean }>`
+  ${({ theme, pinFirstCol, pinFirstRow }) => css`
     table {
       width: 100%;
       min-width: auto;
@@ -31,6 +31,10 @@ export default styled.div`
     th,
     td {
       min-width: 4.3em;
+    }
+
+    tbody > tr {
+      background: ${theme.colors.grayscale.light5};
     }
 
     thead > tr > th {
@@ -93,6 +97,35 @@ export default styled.div`
       height: auto;
     }
 
+    ${pinFirstCol &&
+    css`
+      thead > tr > :first-child,
+      tbody > tr > :first-child,
+      tfoot > tr > :first-child {
+        position: sticky;
+        left: 0;
+      }
+
+      thead > tr > :first-child {
+        z-index: 3;
+      }
+
+      tbody > tr > :first-child,
+      tfoot > tr > :first-child {
+        z-index: 2;
+        background: inherit;
+      }
+    `}
+
+    ${pinFirstRow &&
+    css`
+      tbody > tr:first-of-type {
+        position: sticky;
+        top: 0;
+        z-index: 3;
+      }
+    `}
+
     .dt-pagination {
       text-align: right;
       /* use padding instead of margin so clientHeight can capture it */
@@ -110,15 +143,6 @@ export default styled.div`
     .dt-no-results {
       text-align: center;
       padding: 1em 0.6em;
-    }
-
-    .vertical-header {
-      writing-mode: vertical-rl;
-      transform: rotate(180deg);
-      max-height: 120px;
-    }
-
-    .horizontal-header {
     }
   `}
 `;

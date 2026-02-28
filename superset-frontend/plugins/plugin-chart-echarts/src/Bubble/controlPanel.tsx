@@ -27,7 +27,8 @@ import {
 
 import { DEFAULT_FORM_DATA } from './constants';
 import {
-  legendSection,
+  hideHeader,
+  legendSection, showHeaderMetrics,
   truncateXAxis,
   xAxisBounds,
   xAxisLabelRotation,
@@ -60,6 +61,11 @@ const config: ControlPanelConfig = {
         ],
         ['row_limit'],
       ],
+    },
+    {
+      label: t('Display settings'),
+      expanded: true,
+      controlSetRows: [[hideHeader], [showHeaderMetrics]],
     },
     {
       label: t('Chart Options'),

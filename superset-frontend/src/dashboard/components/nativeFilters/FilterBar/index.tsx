@@ -18,49 +18,98 @@
  */
 
 /* eslint-disable no-param-reassign */
-import React, {
-  useEffect,
-  useState,
-  useCallback,
-  createContext,
-  useRef,
-} from 'react';
-import { useDispatch, useSelector } from 'react-redux';
 import {
+  DataMask,
   DataMaskStateWithId,
   DataMaskWithId,
   Filter,
-  DataMask,
-  SLOW_DEBOUNCE,
   isNativeFilter,
-  usePrevious,
+  SLOW_DEBOUNCE,
   styled,
+  SupersetClient,
+  t,
+  usePrevious,
+  useTheme,
 } from '@superset-ui/core';
+import { debounce, isEmpty, isEqual } from 'lodash';
+import React, {
+  createContext,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import { useDispatch, useSelector } from 'react-redux';
 import { useHistory } from 'react-router-dom';
-import { updateDataMask, clearDataMask } from 'src/dataMask/actions';
-import { useImmer } from 'use-immer';
-import { isEmpty, isEqual, debounce } from 'lodash';
-import { getInitialDataMask } from 'src/dataMask/reducer';
 import { URL_PARAMS } from 'src/constants';
-import { getUrlParam } from 'src/utils/urlUtils';
+import { FilterBarOrientation, RootState } from 'src/dashboard/types';
+import { clearDataMask, updateDataMask } from 'src/dataMask/actions';
+import { getInitialDataMask } from 'src/dataMask/reducer';
 import { useTabId } from 'src/hooks/useTabId';
 import { logEvent } from 'src/logger/actions';
 import { LOG_ACTIONS_CHANGE_DASHBOARD_FILTER } from 'src/logger/LogUtils';
-import { FilterBarOrientation, RootState } from 'src/dashboard/types';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
-import { checkIsApplyDisabled } from './utils';
-import { FiltersBarProps } from './types';
+import { getUrlParam } from 'src/utils/urlUtils';
+import { useImmer } from 'use-immer';
 import {
-  useNativeFiltersDataMask,
+  InitialState,
+  SelectorOption,
+} from 'src/dashboard/features/selectors/types';
+import {
+  setRequiresChartUpdate,
+  updateInitialSelectedOptions,
+  updateSelectedOptions,
+  updateSelectorByKey,
+} from 'src/dashboard/features/selectors/selectorsSlice';
+import { triggerQuery } from 'src/components/Chart/chartAction';
+import { message } from 'antd';
+import {
+  applyConfig,
+  applyTempConfig,
+  clearTempConfig,
+  LastNOptionsType,
+  setGroupOptionsFlag,
+} from 'src/dashboard/reducers/customizeSlice';
+import {
+  applyChartSwaps,
+  setChangesFlag,
+  updateAllChartSwaps,
+  updateAllGroupSwaps,
+  setUseGroupSwaps,
+} from 'src/dashboard/features/facts/factsSlice';
+import { useSelectFiltersInScope } from '../state';
+import FilterActionButtons from './FilterActionButtons';
+import Horizontal from './Horizontal';
+import { createFilterKey, updateFilterKey } from './keyValue';
+import {
   useFilters,
   useFilterUpdates,
   useInitialization,
+  useNativeFiltersDataMask,
 } from './state';
-import { createFilterKey, updateFilterKey } from './keyValue';
-import ActionButtons from './ActionButtons';
-import Horizontal from './Horizontal';
+import {
+  FiltersBarProps,
+  ProductHierarchiesApiType,
+  StorageSelectorData,
+} from './types';
+import {
+  checkIsApplyDisabled,
+  getChartSwapsUpdateData,
+  getGroupSwapsUpdateData,
+  handleComparisonPeriodSelector,
+  handleMarketAllSelector,
+  handleMarketSelector,
+  handlePeriodSelector,
+  handleProductAllSelector,
+  handleProductSelector,
+  saveSelectors,
+} from './utils';
 import Vertical from './Vertical';
-import { useSelectFiltersInScope } from '../state';
+import SelectorsActionButtons from './SelectorsActionButtons';
+import { selectorName, selectorType } from '../constants';
+import { useLocalStorageSelectors } from './hooks';
+import SetsEmptyFooter from './SetsEmptyFooter';
+import { SelectionSetsState } from '../../../reducers/selectionSetsSlice';
 
 // FilterBar is just being hidden as it must still
 // render fully due to encapsulated logics
@@ -132,6 +181,7 @@ const FilterBar: React.FC<FiltersBarProps> = ({
   verticalConfig,
   hidden = false,
 }) => {
+  const theme = useTheme();
   const history = useHistory();
   const dataMaskApplied: DataMaskStateWithId = useNativeFiltersDataMask();
   const [dataMaskSelected, setDataMaskSelected] =
@@ -150,10 +200,350 @@ const FilterBar: React.FC<FiltersBarProps> = ({
   const canEdit = useSelector<RootState, boolean>(
     ({ dashboardInfo }) => dashboardInfo.dash_edit_perm,
   );
+  const { lastNOptions, tempLastNOptions, productGroupOptions } = useSelector(
+    (state: RootState) => state.customizeOptions,
+  );
+  const {
+    hasChanges,
+    chartSwaps,
+    groupSwaps,
+    useGroupSwaps,
+    tempGroupSwaps,
+    tempChartSwaps,
+  } = useSelector((state: RootState) => state.facts);
   const user: UserWithPermissionsAndRoles = useSelector<
     RootState,
     UserWithPermissionsAndRoles
   >(state => state.user);
+
+  const {
+    selectors,
+    selectorsToGet,
+    selectorsInfoLoaded,
+    requiresChartUpdate,
+    initialSelectorsToGet,
+    defaultDasboardTab,
+  }: InitialState = useSelector((state: RootState) => state.selectors);
+
+  const {
+    orders: { loaded: isOrderLoaded, selectedValue: selectedOrder },
+    companies: { selectedValue: selectedCompany },
+  } = useSelector((state: RootState) => state.orders);
+
+  const selectionSets = useSelector((state: RootState) => state.selectionSets);
+
+  const { options_ids } = selectors.facts.selectedDict;
+
+  const charts = useSelector(state => state.charts);
+  const chartsIds = Object.keys(charts);
+
+  const localStorageSelectors = useLocalStorageSelectors();
+
+  const selectorsError = () => {
+    message.error({
+      content: t(
+        'Selectors are temporarily unavailable. Please try again later or contact support',
+      ),
+      duration: 5,
+      style: {
+        color: theme.colors.error.dark1,
+      },
+    });
+  };
+
+  const resetComparisonPeriod = (value: string) => {
+    const updateOptions = selectors.comparisonPeriod.dictOptions[value];
+    const updateOption = updateOptions?.filter(
+      option => !option.isNotActive,
+    )[0];
+    dispatch(
+      updateSelectorByKey({
+        key: 'comparisonPeriod',
+        updates: {
+          options: updateOptions || [],
+          selectedOptions: updateOption || undefined,
+          isValueCustom: !!updateOption?.isCustom,
+        },
+      }),
+    );
+  };
+
+  const updateCustomFlag = (key: string, option?: SelectorOption) => {
+    dispatch(
+      updateSelectorByKey({
+        key,
+        updates: {
+          isValueCustom: !!option?.isCustom,
+        },
+      }),
+    );
+  };
+
+  const updateSelected = (
+    key: string,
+    options: SelectorOption | SelectorOption[],
+  ) => {
+    dispatch(
+      updateSelectedOptions({
+        key,
+        options,
+      }),
+    );
+    if (key === 'period') {
+      resetComparisonPeriod(options?.value.toString());
+      updateCustomFlag(key, options);
+    }
+    if (key === 'comparisonPeriod') {
+      updateCustomFlag(key, options);
+    }
+  };
+
+  const waitForChartData = async chartId =>
+    new Promise((resolve, reject) => {
+      const interval = setInterval(() => {
+        const chart = charts[chartId];
+        if (!chart) {
+          clearInterval(interval);
+          reject(new Error(`Chart with ID ${chartId} is not available.`));
+        }
+        if (chart.form_data || chart.latestQueryFormData) {
+          clearInterval(interval);
+          resolve(chart);
+        }
+      }, 100);
+    });
+
+  const getSelectorsData = async selectorsToGet => {
+    const chartId = chartsIds[0];
+    const chart = await waitForChartData(chartId);
+
+    if (!chart) {
+      throw new Error(`Chart with ID ${chartId} is not available.`);
+    }
+
+    const rlsRestriction = selectedOrder
+      ? { column: 'order_id', value: selectedOrder.value }
+      : {};
+
+    const [selectorsResponse, hierarchiesResponse] = await Promise.all([
+      SupersetClient.post({
+        endpoint: '/api/v1/chart/check_selectors',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          selectors: selectorsToGet,
+          rls_restriction: rlsRestriction,
+        }),
+      }),
+      SupersetClient.post({
+        endpoint: '/api/v1/chart/product_hierarchies',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rls_restriction: rlsRestriction,
+        }),
+      }),
+    ]);
+
+    return {
+      selectors: selectorsResponse.json.selectors,
+      hierarchies: hierarchiesResponse.json.result,
+    };
+  };
+
+  const updateSelectorsFromResponse = (
+    selectorsData,
+    localStorageSelectors: StorageSelectorData,
+    selectionSets: SelectionSetsState,
+  ) => {
+    const allowWarningMessages = defaultDasboardTab === 'selectors';
+
+    selectorsData.forEach((el: any) => {
+      if (el.type_selector === selectorType.period) {
+        handlePeriodSelector(
+          el,
+          localStorageSelectors?.period,
+          selectionSets.period?.selectedValue?.selectors_value,
+          dispatch,
+          allowWarningMessages,
+        );
+      }
+      if (el.type_selector === selectorType.comparisonPeriod) {
+        handleComparisonPeriodSelector(
+          selectorsData,
+          el,
+          selectors.period,
+          localStorageSelectors?.period?.selectedValue?.value,
+          localStorageSelectors?.comparisonPeriod,
+          selectionSets.period?.selectedValue?.selectors_value,
+          dispatch,
+          allowWarningMessages,
+        );
+      }
+      if (el.type_selector === selectorType.market) {
+        handleMarketSelector(
+          el,
+          localStorageSelectors?.market,
+          selectionSets.market?.selectedValue?.selectors_value,
+          dispatch,
+          allowWarningMessages,
+          selectors.market.dashboardQuantity,
+          selectors.market.constructorQuantity,
+        );
+      }
+      if (el.type_selector === selectorType.marketAll) {
+        handleMarketAllSelector(
+          el,
+          localStorageSelectors?.marketAll,
+          selectionSets.marketAll?.selectedValue?.selectors_value,
+          dispatch,
+          allowWarningMessages,
+        );
+      }
+
+      if (el.type_selector === selectorType.product) {
+        const { chosenHierarchy, dashboardQuantity, constructorQuantity } =
+          selectors.product;
+        handleProductSelector(
+          el,
+          localStorageSelectors?.product,
+          selectionSets.product?.selectedValue?.selectors_value,
+          dispatch,
+          allowWarningMessages,
+          dashboardQuantity,
+          constructorQuantity,
+          chosenHierarchy,
+        );
+      }
+      if (el.type_selector === selectorType.productAll) {
+        const { dashboardQuantity } = selectors.product;
+        const { chosenHierarchy } = selectors.productAll;
+        handleProductAllSelector(
+          el,
+          localStorageSelectors?.productAll,
+          selectionSets.productAll?.selectedValue?.selectors_value,
+          dispatch,
+          allowWarningMessages,
+          dashboardQuantity,
+          chosenHierarchy,
+        );
+      }
+    });
+  };
+
+  const updateAvailableHierarchiesFromResponse = (
+    hierarchies: ProductHierarchiesApiType,
+  ) => {
+    dispatch(
+      updateSelectorByKey({
+        key: 'product',
+        updates: {
+          availableHierarchies: hierarchies,
+        },
+      }),
+    );
+    dispatch(
+      updateSelectorByKey({
+        key: 'productAll',
+        updates: {
+          availableHierarchies: hierarchies,
+        },
+      }),
+    );
+  };
+
+  const updateLastNOptionsFromStorage = (
+    customizeOptions: LastNOptionsType | undefined,
+  ) => {
+    if (customizeOptions) {
+      dispatch(
+        applyConfig({
+          config: customizeOptions,
+        }),
+      );
+    }
+  };
+
+  const updateChartSwapsFromStorage = (
+    localChartSwaps: StorageSelectorData['facts'],
+    localGroupSwaps: StorageSelectorData['factsGroupSwaps'],
+    localUseGroupSwaps: StorageSelectorData['useGroupSwaps'],
+  ) => {
+    const updatedChartSwaps = getChartSwapsUpdateData(
+      localChartSwaps,
+      chartSwaps,
+    );
+    const updatedGroupSwaps = getGroupSwapsUpdateData(
+      localGroupSwaps,
+      groupSwaps,
+    );
+    dispatch(updateAllGroupSwaps({ groupSwaps: updatedGroupSwaps }));
+    dispatch(updateAllChartSwaps({ swaps: updatedChartSwaps }));
+  };
+
+  const flashUnavailableSelectionsWarning = () => {
+    if (defaultDasboardTab !== 'selectors') return;
+    const activeSelectors = Object.entries(selectors)
+      .map(([key, val]) => val.isActive && key)
+      .filter(Boolean);
+
+    const unavailableSelections = Object.entries(selectionSets)
+      .map(([key, val]) => val.selectedValue && key)
+      .filter(el => Boolean(el) && !activeSelectors.includes(el as string));
+
+    unavailableSelections.forEach(selector => {
+      message.warning(
+        `${t('Saved selection not applied to selector')} ${t(
+          selectorName[selector as string],
+        )}. ${t('This selector is not used on the current dashboard')}`,
+        5,
+      );
+    });
+  };
+
+  const loadAndSetSelectors = async selectorsToGet => {
+    try {
+      const res = await getSelectorsData(selectorsToGet);
+      updateSelectorsFromResponse(
+        res.selectors,
+        localStorageSelectors,
+        selectionSets,
+      );
+      flashUnavailableSelectionsWarning();
+      updateAvailableHierarchiesFromResponse(res.hierarchies);
+      updateLastNOptionsFromStorage(
+        localStorageSelectors?.customizeOptions?.lastN,
+      );
+      updateChartSwapsFromStorage(
+        localStorageSelectors?.facts,
+        localStorageSelectors?.factsGroupSwaps,
+        localStorageSelectors?.useGroupSwaps,
+      );
+      chartsIds.forEach(id => dispatch(triggerQuery(true, id)));
+    } catch (error) {
+      selectorsError();
+    }
+  };
+
+  useEffect(() => {
+    const requiresSelectorsUpdate =
+      charts?.[chartsIds[0]] &&
+      selectorsInfoLoaded &&
+      selectorsToGet?.length > 0;
+
+    if (requiresSelectorsUpdate && isOrderLoaded) {
+      loadAndSetSelectors(selectorsToGet);
+    }
+    if (!requiresSelectorsUpdate && requiresChartUpdate) {
+      chartsIds.forEach(id => {
+        dispatch(triggerQuery(true, id));
+      });
+      dispatch(setRequiresChartUpdate(false));
+    }
+    if (selectorsInfoLoaded && initialSelectorsToGet?.length === 0) {
+      chartsIds.forEach(id => {
+        dispatch(triggerQuery(true, id));
+      });
+    }
+  }, [selectorsToGet, selectorsInfoLoaded, requiresChartUpdate, isOrderLoaded]);
 
   const [filtersInScope] = useSelectFiltersInScope(nativeFilterValues);
 
@@ -170,7 +560,7 @@ const FilterBar: React.FC<FiltersBarProps> = ({
           // filterState.value === undefined - means that value not initialized
           dataMask.filterState?.value !== undefined &&
           dataMaskSelectedRef.current[filter.id]?.filterState?.value ===
-            undefined &&
+          undefined &&
           filter.requiredFirst
         ) {
           dispatch(updateDataMask(filter.id, dataMask));
@@ -232,7 +622,7 @@ const FilterBar: React.FC<FiltersBarProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dashboardId, dataMaskAppliedText, history, updateKey, tabId]);
 
-  const handleApply = useCallback(() => {
+  const handleFilterApply = useCallback(() => {
     dispatch(logEvent(LOG_ACTIONS_CHANGE_DASHBOARD_FILTER, {}));
     const filterIds = Object.keys(dataMaskSelected);
     setUpdateKey(1);
@@ -243,7 +633,7 @@ const FilterBar: React.FC<FiltersBarProps> = ({
     });
   }, [dataMaskSelected, dispatch]);
 
-  const handleClearAll = useCallback(() => {
+  const handleFilterClearAll = useCallback(() => {
     const clearDataMaskIds: string[] = [];
     let dispatchAllowed = false;
     filtersInScope.filter(isNativeFilter).forEach(filter => {
@@ -266,29 +656,177 @@ const FilterBar: React.FC<FiltersBarProps> = ({
   }, [dataMaskSelected, dispatch, filtersInScope, setDataMaskSelected]);
 
   useFilterUpdates(dataMaskSelected, setDataMaskSelected);
-  const isApplyDisabled = checkIsApplyDisabled(
+  const isFilterApplyDisabled = checkIsApplyDisabled(
     dataMaskSelected,
     dataMaskApplied,
     filtersInScope.filter(isNativeFilter),
   );
   const isInitialized = useInitialization();
 
-  const actions = (
-    <ActionButtons
+  const handleSelectorApply = useCallback(() => {
+    dispatch(setGroupOptionsFlag());
+    dispatch(applyChartSwaps());
+    dispatch(
+      updateInitialSelectedOptions({
+        key: 'period',
+        options: selectors.period.selectedOptions,
+      }),
+    );
+    dispatch(
+      updateInitialSelectedOptions({
+        key: 'comparisonPeriod',
+        options: selectors.comparisonPeriod.selectedOptions,
+      }),
+    );
+    dispatch(
+      updateInitialSelectedOptions({
+        key: 'market',
+        options: selectors.market.selectedOptions,
+      }),
+    );
+    dispatch(
+      updateInitialSelectedOptions({
+        key: 'marketAll',
+        options: selectors.marketAll.selectedOptions,
+      }),
+    );
+    dispatch(
+      updateInitialSelectedOptions({
+        key: 'product',
+        options: selectors.product.selectedOptions,
+      }),
+    );
+    dispatch(
+      updateInitialSelectedOptions({
+        key: 'productAll',
+        options: selectors.productAll.selectedOptions,
+      }),
+    );
+    if (selectors.facts.isActive) {
+      const { selectedDict } = selectors.facts;
+      dispatch(
+        updateSelectorByKey({
+          key: 'facts',
+          updates: {
+            initialSelectedOptions: selectors.facts.selectedOptions,
+            selectedDict: {
+              ...selectedDict,
+              row_id: options_ids.find(
+                el => el.name === selectors.facts.selectedOptions?.value,
+              )?.id,
+            },
+          },
+        }),
+      );
+    }
+    chartsIds.forEach(id => {
+      dispatch(triggerQuery(true, id));
+    });
+    saveSelectors(
+      selectors,
+      tempChartSwaps,
+      tempGroupSwaps,
+      lastNOptions,
+      user?.userId,
+      dashboardId,
+      selectedOrder?.id,
+      selectedCompany?.id,
+    );
+  }, [selectors, chartSwaps, tempChartSwaps]);
+
+  const handleCustomizeOptionsApply = () => {
+    dispatch(applyTempConfig());
+    requestAnimationFrame(() =>
+      chartsIds.forEach(id => {
+        dispatch(triggerQuery(true, id));
+      }),
+    );
+  };
+
+  const handleSelectorClearAll = useCallback(() => {
+    Object.keys(selectors).forEach(key => {
+      updateSelected(key, selectors[key].initialSelectedOptions);
+    });
+  }, [selectors]);
+
+  const isSelectorsValueChanged = () =>
+    Object.keys(selectors).some(
+      key =>
+        !isEqual(
+          selectors[key].selectedOptions,
+          selectors[key].initialSelectedOptions,
+        ),
+    );
+
+  const isSelectorApplyDisabled =
+    (!isSelectorsValueChanged() && !hasChanges) ||
+    // TODO: refactor facts in selectors
+    Object.values(selectors)
+      .filter(selector => selector.name !== 'Fact')
+      .some(
+        selector =>
+          selector.isActive &&
+          (!selector.selectedOptions ||
+            (Array.isArray(selector.selectedOptions) &&
+              selector.selectedOptions?.length === 0) ||
+            (typeof selector.selectedOptions === 'object' &&
+              Object.keys(selector.selectedOptions)?.length === 0)),
+      );
+
+  const filterActions = (
+    <FilterActionButtons
       filterBarOrientation={orientation}
       width={verticalConfig?.width}
-      onApply={handleApply}
-      onClearAll={handleClearAll}
+      onApply={handleFilterApply}
+      onClearAll={handleFilterClearAll}
       dataMaskSelected={dataMaskSelected}
       dataMaskApplied={dataMaskApplied}
-      isApplyDisabled={isApplyDisabled}
+      isApplyDisabled={isFilterApplyDisabled}
+    />
+  );
+
+  const selectorActions = (
+    <SelectorsActionButtons
+      filterBarOrientation={orientation}
+      width={verticalConfig?.width}
+      onApply={handleSelectorApply}
+      onClearAll={handleSelectorClearAll}
+      isApplyDisabled={
+        !hasChanges &&
+        isSelectorApplyDisabled &&
+        !productGroupOptions.hasChanges
+      }
+      valueChanged={isSelectorsValueChanged()}
+    />
+  );
+  const customizeActions = (
+    <SelectorsActionButtons
+      filterBarOrientation={orientation}
+      width={verticalConfig?.width}
+      onApply={handleCustomizeOptionsApply}
+      onClearAll={() => dispatch(clearTempConfig())}
+      isApplyDisabled={
+        JSON.stringify(lastNOptions) === JSON.stringify(tempLastNOptions)
+      }
+      valueChanged={
+        JSON.stringify(lastNOptions) !== JSON.stringify(tempLastNOptions)
+      }
+    />
+  );
+
+  const [selectorsSetActionsWidth, setSelectorsSetActionsWidth] =
+    useState<number>();
+  const selectorsSetActions = (
+    <SetsEmptyFooter
+      filterBarOrientation={orientation}
+      width={selectorsSetActionsWidth}
     />
   );
 
   const filterBarComponent =
     orientation === FilterBarOrientation.Horizontal ? (
       <Horizontal
-        actions={actions}
+        actions={filterActions}
         canEdit={canEdit}
         dashboardId={dashboardId}
         dataMaskSelected={dataMaskSelected}
@@ -298,17 +836,29 @@ const FilterBar: React.FC<FiltersBarProps> = ({
       />
     ) : verticalConfig ? (
       <Vertical
-        actions={actions}
+        filterActions={filterActions}
+        selectorActions={selectorActions}
+        customizeActions={customizeActions}
+        selectorsSetActions={selectorsSetActions}
+        setSelectorsSetActionsWidth={setSelectorsSetActionsWidth}
         canEdit={canEdit}
         dataMaskSelected={dataMaskSelected}
         filtersOpen={verticalConfig.filtersOpen}
+        selectorsOpen={verticalConfig.selectorsOpen}
+        selectorsSetOpen={verticalConfig.selectorsSetOpen}
+        customizerOpen={verticalConfig.customizerOpen}
         filterValues={filterValues}
         isInitialized={isInitialized}
         height={verticalConfig.height}
         offset={verticalConfig.offset}
         onSelectionChange={handleFilterSelectionChange}
         toggleFiltersBar={verticalConfig.toggleFiltersBar}
+        toggleSelectorsBar={verticalConfig.toggleSelectorsBar}
+        toggleCustomizerBar={verticalConfig.toggleCustomizerBar}
+        toggleSelectorsSetBar={verticalConfig.toggleSelectorsSetBar}
         width={verticalConfig.width}
+        selectors={selectors}
+        updateSelected={updateSelected}
       />
     ) : null;
 

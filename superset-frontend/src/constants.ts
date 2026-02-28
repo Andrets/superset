@@ -136,7 +136,7 @@ export const SLOW_DEBOUNCE = 500;
 /**
  * Display null as `N/A`
  */
-export const NULL_DISPLAY = t('N/A');
+export const NULL_DISPLAY = () => t('N/A');
 
 export const DEFAULT_COMMON_BOOTSTRAP_DATA: CommonBootstrapData = {
   flash_messages: [],
@@ -197,3 +197,12 @@ export enum FilterPlugins {
   TimeColumn = 'filter_timecolumn',
   TimeGrain = 'filter_timegrain',
 }
+
+export const ORDERS_STORAGE_KEYS = {
+  orders: 'selectedOrders',
+  companies: 'selectedCompanies',
+};
+
+export const SELECTORS_STORAGE_KEYS = {
+  selectors: 'selectors',
+};

@@ -22,6 +22,7 @@ import columnType from './columnType';
 import AdhocMetricOption from './AdhocMetricOption';
 import AdhocMetric from './AdhocMetric';
 import savedMetricType from './savedMetricType';
+import { useMockColumn } from '../DndColumnSelectControl/hooks/useMockColumn';
 
 const propTypes = {
   option: PropTypes.oneOfType([PropTypes.object, PropTypes.string]).isRequired,
@@ -34,6 +35,7 @@ const propTypes = {
   savedMetrics: PropTypes.arrayOf(savedMetricType),
   savedMetricsOptions: PropTypes.arrayOf(savedMetricType),
   multi: PropTypes.bool,
+  formDataName: PropTypes.string,
   datasource: PropTypes.object,
   datasourceWarningMessage: PropTypes.string,
 };
@@ -51,6 +53,7 @@ export default function MetricDefinitionValue({
   index,
   type,
   multi,
+  formDataName,
   datasourceWarningMessage,
 }) {
   const getSavedMetricByName = metricName =>
@@ -67,6 +70,16 @@ export default function MetricDefinitionValue({
     const adhocMetric =
       option instanceof AdhocMetric ? option : new AdhocMetric({});
 
+    const { mockColumnInfo } = useMockColumn({
+      type: 'metric',
+      column_name: adhocMetric.column?.column_name,
+      formDataName: formDataName || '',
+    });
+    let label = adhocMetric.label;
+    if (mockColumnInfo) {
+      label = adhocMetric.label + ` (${mockColumnInfo.label})`;
+    }
+
     const metricOptionProps = {
       onMetricEdit,
       onRemoveMetric,
@@ -80,7 +93,9 @@ export default function MetricDefinitionValue({
       savedMetric: savedMetric ?? {},
       type,
       multi,
+      label,
       datasourceWarningMessage,
+      formDataName,
     };
 
     return <AdhocMetricOption {...metricOptionProps} />;

@@ -17,18 +17,34 @@
  * under the License.
  */
 import {
+  applyCustomSettings,
   CategoricalColorNamespace,
+  findInCols,
   getColumnLabel,
   getMetricLabel,
   getNumberFormatter,
   getTimeFormatter,
+  getValueFormatter,
+  getXAxisCategoryFormatter,
   NumberFormats,
+  sortBySelector,
   t,
   ValueFormatter,
-  getValueFormatter,
 } from '@superset-ui/core';
-import { CallbackDataParams } from 'echarts/types/src/util/types';
 import { EChartsCoreOption, PieSeriesOption } from 'echarts';
+import { CallbackDataParams } from 'echarts/types/src/util/types';
+import { DEFAULT_LEGEND_FORM_DATA, OpacityEnum } from '../constants';
+import { defaultGrid } from '../defaults';
+import { Refs } from '../types';
+import { convertInteger } from '../utils/convertInteger';
+import {
+  extractGroupbyLabel,
+  getAdvancedLegendProps,
+  getChartPadding,
+  getColtypesMapping,
+  sanitizeHtml,
+} from '../utils/series';
+import { getDefaultTooltip } from '../utils/tooltip';
 import {
   DEFAULT_FORM_DATA as DEFAULT_PIE_FORM_DATA,
   EchartsPieChartProps,
@@ -36,18 +52,6 @@ import {
   EchartsPieLabelType,
   PieChartTransformedProps,
 } from './types';
-import { DEFAULT_LEGEND_FORM_DATA, OpacityEnum } from '../constants';
-import {
-  extractGroupbyLabel,
-  getChartPadding,
-  getColtypesMapping,
-  getLegendProps,
-  sanitizeHtml,
-} from '../utils/series';
-import { defaultGrid } from '../defaults';
-import { convertInteger } from '../utils/convertInteger';
-import { getDefaultTooltip } from '../utils/tooltip';
-import { Refs } from '../types';
 
 const percentFormatter = getNumberFormatter(NumberFormats.PERCENT_2_POINT);
 
@@ -55,15 +59,17 @@ export function formatPieLabel({
   params,
   labelType,
   numberFormatter,
+  nameFormatter,
   sanitizeName = false,
 }: {
   params: Pick<CallbackDataParams, 'name' | 'value' | 'percent'>;
   labelType: EchartsPieLabelType;
   numberFormatter: ValueFormatter;
+  nameFormatter: any;
   sanitizeName?: boolean;
 }): string {
   const { name: rawName = '', value, percent } = params;
-  const name = sanitizeName ? sanitizeHtml(rawName) : rawName;
+  const name = nameFormatter(sanitizeName ? sanitizeHtml(rawName) : rawName);
   const formattedValue = numberFormatter(value as number);
   const formattedPercent = percentFormatter((percent as number) / 100);
 
@@ -149,10 +155,17 @@ export default function transformProps(
     inContextMenu,
     emitCrossFilters,
     datasource,
+    selectedSelectors = {},
   } = chartProps;
   const { columnFormats = {}, currencyFormats = {} } = datasource;
-  const { data = [] } = queriesData[0];
+  const { data: oldData = [] } = queriesData[0];
   const coltypeMapping = getColtypesMapping(queriesData[0]);
+
+  const { chartLevel } = formData.customizeOptions?.lastNOptions || {
+    chartLevel: undefined,
+  };
+  const nameFormatter = getXAxisCategoryFormatter(true, chartLevel);
+  const data = findInCols(oldData, selectedSelectors);
 
   const {
     colorScheme,
@@ -162,6 +175,7 @@ export default function transformProps(
     labelsOutside,
     labelLine,
     labelType,
+    legendFontSize = 12,
     legendMargin,
     legendOrientation,
     legendType,
@@ -219,33 +233,45 @@ export default function transformProps(
 
   let totalValue = 0;
 
-  const transformedData: PieSeriesOption[] = data.map(datum => {
-    const name = extractGroupbyLabel({
-      datum,
-      groupby: groupbyLabels,
-      coltypeMapping,
-      timeFormatter: getTimeFormatter(dateFormat),
-    });
+  const transformedData: PieSeriesOption[] = Object.values(
+    data
+      .map(datum => {
+        const name = extractGroupbyLabel({
+          datum,
+          groupby: groupbyLabels,
+          coltypeMapping,
+          timeFormatter: getTimeFormatter(dateFormat),
+        });
 
-    const isFiltered =
-      filterState.selectedValues && !filterState.selectedValues.includes(name);
-    const value = datum[metricLabel];
+        const isFiltered =
+          filterState.selectedValues &&
+          !filterState.selectedValues.includes(name);
+        const value = datum[metricLabel];
 
-    if (typeof value === 'number' || typeof value === 'string') {
-      totalValue += convertInteger(value);
-    }
+        if (typeof value === 'number' || typeof value === 'string') {
+          totalValue += convertInteger(value);
+        }
 
-    return {
-      value,
-      name,
-      itemStyle: {
-        color: colorFn(name, sliceId),
-        opacity: isFiltered
-          ? OpacityEnum.SemiTransparent
-          : OpacityEnum.NonTransparent,
-      },
-    };
-  });
+        return {
+          value,
+          name,
+          itemStyle: {
+            color: colorFn(name, sliceId),
+            opacity: isFiltered
+              ? OpacityEnum.SemiTransparent
+              : OpacityEnum.NonTransparent,
+          },
+        };
+      })
+      .reduce((acc, item) => {
+        if (acc[item.name]) {
+          acc[item.name].value += item.value;
+        } else {
+          acc[item.name] = { ...item };
+        }
+        return acc;
+      }, {}),
+  );
 
   const selectedValues = (filterState.selectedValues || []).reduce(
     (acc: Record<string, number>, selectedValue: string) => {
@@ -264,6 +290,7 @@ export default function transformProps(
     formatPieLabel({
       params,
       numberFormatter,
+      nameFormatter,
       labelType,
     });
 
@@ -323,12 +350,21 @@ export default function transformProps(
         formatPieLabel({
           params,
           numberFormatter,
+          nameFormatter,
           labelType: EchartsPieLabelType.KeyValuePercent,
           sanitizeName: true,
         }),
     },
     legend: {
-      ...getLegendProps(legendType, legendOrientation, showLegend, theme),
+      ...getAdvancedLegendProps(
+        legendType,
+        legendFontSize,
+        legendOrientation,
+        showLegend,
+        theme,
+      ),
+      formatter: nameFormatter,
+      padding: [5, 0, 0, 0],
       data: keys,
     },
     graphic: showTotal
@@ -350,7 +386,7 @@ export default function transformProps(
     formData,
     width,
     height,
-    echartOptions,
+    echartOptions: applyCustomSettings(echartOptions, formData, chartProps),
     setDataMask,
     labelMap,
     groupby,

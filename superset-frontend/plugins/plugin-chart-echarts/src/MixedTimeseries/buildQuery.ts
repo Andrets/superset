@@ -25,6 +25,9 @@ import {
   QueryObject,
   isXAxisSet,
   getXAxisColumn,
+  isXAxisSubsisuteSet,
+  getXAxisSubstituteColumn,
+  externalCodesApplier,
 } from '@superset-ui/core';
 import {
   pivotOperator,
@@ -46,48 +49,58 @@ export default function buildQuery(formData: QueryFormData) {
     ...formData,
   };
 
+  const customizeData = formData.customizeOptions?.externalCodes || [];
+
   const formData1 = removeFormDataSuffix(baseFormData, '_b');
   const formData2 = retainFormDataSuffix(baseFormData, '_b');
 
-  const queryContexts = [formData1, formData2].map(fd =>
-    buildQueryContext(fd, baseQueryObject => {
-      const queryObject = {
-        ...baseQueryObject,
-        columns: [
-          ...(isXAxisSet(formData)
-            ? ensureIsArray(getXAxisColumn(formData))
-            : []),
-          ...ensureIsArray(fd.groupby),
-        ],
-        series_columns: fd.groupby,
-        ...(isXAxisSet(formData) ? {} : { is_timeseries: true }),
-      };
+  const queryContexts = [formData1, formData2]
+    .map(fd => externalCodesApplier(fd, customizeData))
+    .map(fd =>
+      buildQueryContext(fd, baseQueryObject => {
+        const queryObject = {
+          ...baseQueryObject,
+          columns: [
+            ...(isXAxisSet(formData)
+              ? ensureIsArray(getXAxisColumn(formData))
+              : []),
+            ...(isXAxisSubsisuteSet(formData)
+              ? ensureIsArray(getXAxisSubstituteColumn(formData))
+              : []),
+            ...ensureIsArray(fd.groupby),
+          ],
+          series_columns: fd.groupby,
+          ...(isXAxisSet(formData) ? {} : { is_timeseries: true }),
+        };
 
-      const pivotOperatorInRuntime: PostProcessingPivot = isTimeComparison(
-        fd,
-        queryObject,
-      )
-        ? timeComparePivotOperator(fd, queryObject)
-        : pivotOperator(fd, queryObject);
+        const pivotOperatorInRuntime: PostProcessingPivot = isTimeComparison(
+          fd,
+          queryObject,
+        )
+          ? timeComparePivotOperator(fd, queryObject)
+          : pivotOperator(fd, queryObject);
 
-      const tmpQueryObject = {
-        ...queryObject,
-        time_offsets: isTimeComparison(fd, queryObject) ? fd.time_compare : [],
-        post_processing: [
-          pivotOperatorInRuntime,
-          rollingWindowOperator(fd, queryObject),
-          timeCompareOperator(fd, queryObject),
-          resampleOperator(fd, queryObject),
-          renameOperator(fd, queryObject),
-          flattenOperator(fd, queryObject),
-        ],
-      } as QueryObject;
-      return [normalizeOrderBy(tmpQueryObject)];
-    }),
-  );
+        const tmpQueryObject = {
+          ...queryObject,
+          time_offsets: isTimeComparison(fd, queryObject)
+            ? fd.time_compare
+            : [],
+          post_processing: [
+            pivotOperatorInRuntime,
+            rollingWindowOperator(fd, queryObject),
+            timeCompareOperator(fd, queryObject),
+            resampleOperator(fd, queryObject),
+            renameOperator(fd, queryObject),
+            flattenOperator(fd, queryObject),
+          ],
+        } as QueryObject;
+        return [normalizeOrderBy(tmpQueryObject)];
+      }),
+    );
 
   return {
     ...queryContexts[0],
+    // substitute: formData.x_axis_substitute,
     queries: [...queryContexts[0].queries, ...queryContexts[1].queries],
   };
 }

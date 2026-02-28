@@ -18,6 +18,7 @@
  */
 import React, {
   useCallback,
+  useMemo,
   useRef,
   ReactNode,
   HTMLProps,
@@ -64,6 +65,7 @@ export interface DataTableProps<D extends object> extends TableOptions<D> {
   pageSize?: number;
   noResults?: string | ((filterString: string) => ReactNode);
   sticky?: boolean;
+  pinFirstRow?: boolean;
   rowCount: number;
   wrapperRef?: MutableRefObject<HTMLDivElement>;
   onColumnOrderChange: () => void;
@@ -90,6 +92,7 @@ export default typedMemo(function DataTable<D extends object>({
   pageSizeOptions = PAGE_SIZE_OPTIONS,
   maxPageItemCount = 9,
   sticky: doSticky,
+  pinFirstRow,
   searchInput = true,
   onServerPaginationChange,
   rowCount,
@@ -181,6 +184,7 @@ export default typedMemo(function DataTable<D extends object>({
     wrapStickyTable,
     setColumnOrder,
     allColumns,
+    rows,
     state: { pageIndex, pageSize, globalFilter: filterValue, sticky = {} },
   } = useTable<D>(
     {
@@ -222,6 +226,33 @@ export default typedMemo(function DataTable<D extends object>({
   const shouldRenderFooter = columns.some(x => !!x.Footer);
 
   let columnBeingDragged = -1;
+
+  const unsortedFirstRow = useMemo(
+    () => (data && data.length > 0 ? data[0] : undefined),
+    [data],
+  );
+
+  const pinnedRow = useMemo(() => {
+    if (
+      serverPagination ||
+      !pinFirstRow ||
+      !rows ||
+      rows.length === 0 ||
+      !unsortedFirstRow
+    ) {
+      return undefined;
+    }
+    return rows.find(row => row.original === unsortedFirstRow);
+  }, [pinFirstRow, rows, serverPagination, unsortedFirstRow]);
+
+  const rowsToRender = useMemo<Row<D>[]>(() => {
+    if (!pinnedRow) {
+      return page;
+    }
+    const pinnedRowId = pinnedRow.id;
+    const filteredPage = page.filter(row => row.id !== pinnedRowId);
+    return [pinnedRow, ...filteredPage];
+  }, [page, pinnedRow]);
 
   const onDragStart = (e: React.DragEvent) => {
     const el = e.target as HTMLTableCellElement;
@@ -269,8 +300,8 @@ export default typedMemo(function DataTable<D extends object>({
         })}
       </thead>
       <tbody {...getTableBodyProps()}>
-        {page && page.length > 0 ? (
-          page.map(row => {
+        {rowsToRender && rowsToRender.length > 0 ? (
+          rowsToRender.map(row => {
             prepareRow(row);
             const { key: rowKey, ...rowProps } = row.getRowProps();
             return (

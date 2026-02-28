@@ -383,6 +383,8 @@ class Header extends React.PureComponent {
     const data = {
       certified_by: dashboardInfo.certified_by,
       certification_details: dashboardInfo.certification_details,
+      dashboard_description: dashboardInfo.dashboard_description,
+      dashboard_image: dashboardInfo.dashboard_image_url,
       css: customCss,
       dashboard_title: dashboardTitle,
       last_modified_time: lastModifiedTime,
@@ -490,6 +492,8 @@ class Header extends React.PureComponent {
         certification_details: updates.certificationDetails,
         owners: updates.owners,
         roles: updates.roles,
+        dashboard_description: updates.description,
+        dashboard_image_url: updates.previewImage,
       });
       setUnsavedChanges(true);
       dashboardTitleChanged(updates.title);

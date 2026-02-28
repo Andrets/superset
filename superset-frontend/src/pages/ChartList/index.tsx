@@ -343,7 +343,12 @@ function ChartList(props: ChartListProps) {
           },
         }: any) => (
           <FlexRowContainer>
-            <Link to={url} data-test={`${sliceName}-list-chart-title`}>
+             <Link
+              to={url}
+              // временное решение проблемы редактирования чарта с подставленными фактами
+              target="_blank"
+              data-test={`${sliceName}-list-chart-title`}
+            >
               {certifiedBy && (
                 <>
                   <CertifiedBadge

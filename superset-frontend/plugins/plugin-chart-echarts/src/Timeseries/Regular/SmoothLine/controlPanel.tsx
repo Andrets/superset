@@ -38,9 +38,13 @@ import {
   richTooltipSection,
   seriesOrderSection,
   showValueSectionWithoutStack,
+  showXAxisControl,
+  showYAxisControl,
   truncateXAxis,
   xAxisBounds,
   xAxisLabelRotation,
+  xAxisTruncateSection,
+  yAxisTruncateSection,
 } from '../../../controls';
 
 const {
@@ -114,6 +118,8 @@ const config: ControlPanelConfig = {
         [minorTicks],
         ...legendSection,
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
+        [showXAxisControl],
+        ...xAxisTruncateSection,
         [
           {
             name: 'x_axis_time_format',
@@ -129,7 +135,8 @@ const config: ControlPanelConfig = {
         ...richTooltipSection,
         // eslint-disable-next-line react/jsx-key
         [<ControlSubSectionHeader>{t('Y Axis')}</ControlSubSectionHeader>],
-
+        [showYAxisControl],
+        ...yAxisTruncateSection,
         ['y_axis_format'],
         ['currency_format'],
         [
@@ -182,9 +189,9 @@ const config: ControlPanelConfig = {
               default: yAxisBounds,
               description: t(
                 'Bounds for the Y-axis. When left empty, the bounds are ' +
-                  'dynamically defined based on the min/max of the data. Note that ' +
-                  "this feature will only expand the axis range. It won't " +
-                  "narrow the data's extent.",
+                'dynamically defined based on the min/max of the data. Note that ' +
+                "this feature will only expand the axis range. It won't " +
+                "narrow the data's extent.",
               ),
               visibility: ({ controls }: ControlPanelsContainerProps) =>
                 Boolean(controls?.truncateYAxis?.value),

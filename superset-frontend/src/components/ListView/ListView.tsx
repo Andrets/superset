@@ -35,9 +35,14 @@ import {
   SortColumn,
   CardSortSelectOption,
   ViewModeType,
+  InternalFilter,
+  FilterValue,
+  FilterOperator,
 } from './types';
 import { ListViewError, useListViewState } from './utils';
 import { EmptyStateBig, EmptyStateProps } from '../EmptyState';
+import { OrdersInfo } from '../../types/Orders';
+import TreeSearch from '../../pages/DashboardList/TreeSearch';
 
 const ListViewStyles = styled.div`
   text-align: center;
@@ -122,6 +127,34 @@ const BulkSelectWrapper = styled(Alert)`
   `}
 `;
 
+const AllDashboardsButton = styled(Button)`
+  align-self: flex-end;
+`;
+
+const StyledExpandIcon = styled(Icons.ExpandAll)`
+  color: ${({ theme }) => theme.colors.grayscale.light1};
+  cursor: pointer;
+  &:hover {
+    color: ${({ theme }) => theme.colors.primary.base};
+  }
+`;
+
+const StyledCollapseIcon = styled(Icons.CollapseAll)`
+  color: ${({ theme }) => theme.colors.grayscale.light1};
+  cursor: pointer;
+  &:hover {
+    color: ${({ theme }) => theme.colors.primary.base};
+  }
+`;
+
+const TreeControlsContainer = styled.div`
+  display: flex;
+  align-items: center;
+  align-self: flex-end;
+  gap: ${({ theme }) => theme.gridUnit * 2}px;
+  margin-bottom: ${({ theme }) => theme.gridUnit * 1.1}px;
+`;
+
 const bulkSelectColumnConfig = {
   Cell: ({ row }: any) => (
     <IndeterminateCheckbox {...row.getToggleRowSelectedProps()} id={row.id} />
@@ -148,7 +181,7 @@ const ViewModeContainer = styled.div`
     padding: ${({ theme }) => theme.gridUnit}px;
     padding-bottom: ${({ theme }) => theme.gridUnit * 0.5}px;
 
-    &:first-of-type {
+    &:not(:last-child) {
       margin-right: ${({ theme }) => theme.gridUnit * 2}px;
     }
   }
@@ -172,11 +205,27 @@ const EmptyWrapper = styled.div`
 const ViewModeToggle = ({
   mode,
   setMode,
+  showTreeView = false,
 }: {
-  mode: 'table' | 'card';
-  setMode: (mode: 'table' | 'card') => void;
+  mode: 'table' | 'card' | 'tree';
+  setMode: (mode: 'table' | 'card' | 'tree') => void;
+  showTreeView?: boolean;
 }) => (
   <ViewModeContainer>
+    {showTreeView && (
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={e => {
+          e.currentTarget.blur();
+          setMode('tree');
+        }}
+        className={cx('toggle-button', { active: mode === 'tree' })}
+      >
+        <Icons.Layers />
+      </div>
+    )}
+
     <div
       role="button"
       tabIndex={0}
@@ -188,6 +237,7 @@ const ViewModeToggle = ({
     >
       <Icons.CardView />
     </div>
+
     <div
       role="button"
       tabIndex={0}
@@ -215,6 +265,7 @@ export interface ListViewProps<T extends object = any> {
   className?: string;
   initialSort?: SortColumn[];
   filters?: Filters;
+  treeFilters?: Filters;
   bulkActions?: Array<{
     key: string;
     name: React.ReactNode;
@@ -225,6 +276,7 @@ export interface ListViewProps<T extends object = any> {
   disableBulkSelect?: () => void;
   renderBulkSelectCopy?: (selects: any[]) => React.ReactNode;
   renderCard?: (row: T & { loading: boolean }) => React.ReactNode;
+  renderTree?: (filters?: any[], treeFilters?: any[], showAllDashboards?: boolean, expandAllRef?: React.MutableRefObject<(() => void) | null>, collapseAllRef?: React.MutableRefObject<(() => void) | null>, clearSelectionRef?: React.MutableRefObject<(() => void) | null>, clearBookFilterFn?: () => void) => React.ReactNode;
   cardSortSelectOptions?: Array<CardSortSelectOption>;
   defaultViewMode?: ViewModeType;
   highlightRowId?: number;
@@ -233,6 +285,11 @@ export interface ListViewProps<T extends object = any> {
   columnsForWrapText?: string[];
   enableBulkTag?: boolean;
   bulkTagResourceName?: string;
+  ordersInfo?: OrdersInfo;
+  treeSelectedDashboards?: T[];
+  onViewModeChange?: (viewMode: string) => void;
+  treeData?: any;
+  treeSearchSelectRef?: React.MutableRefObject<((result: any) => void) | null>;
 }
 
 function ListView<T extends object = any>({
@@ -246,11 +303,13 @@ function ListView<T extends object = any>({
   initialSort = [],
   className = '',
   filters = [],
+  treeFilters = [],
   bulkActions = [],
   bulkSelectEnabled = false,
   disableBulkSelect = () => {},
   renderBulkSelectCopy = selected => t('%s Selected', selected.length),
   renderCard,
+  renderTree,
   showThumbnails,
   cardSortSelectOptions,
   defaultViewMode = 'card',
@@ -261,6 +320,11 @@ function ListView<T extends object = any>({
   bulkTagResourceName,
   addSuccessToast,
   addDangerToast,
+  ordersInfo,
+  treeSelectedDashboards = [],
+  onViewModeChange,
+  treeData,
+  treeSearchSelectRef,
 }: ListViewProps<T>) {
   const {
     getTableProps,
@@ -289,9 +353,25 @@ function ListView<T extends object = any>({
     initialFilters: filters,
     renderCard: Boolean(renderCard),
     defaultViewMode,
+    ordersInfo,
   });
   const allowBulkTagActions = bulkTagResourceName && enableBulkTag;
   const filterable = Boolean(filters.length);
+
+  // Очистка выделения при смене режима отображения
+  useEffect(() => {
+    if (onViewModeChange) {
+      onViewModeChange(viewMode);
+    }
+    if (viewMode === 'tree') {
+      toggleAllRowsSelected(false);
+    }
+  }, [viewMode, onViewModeChange, toggleAllRowsSelected]);
+
+  // Для древовидного режима используем treeSelectedDashboards вместо selectedFlatRows
+  const effectiveSelectedRows = viewMode === 'tree' && treeSelectedDashboards.length > 0
+    ? treeSelectedDashboards.map(dashboard => ({ original: dashboard }))
+    : selectedFlatRows;
   if (filterable) {
     const columnAccessors = columns.reduce(
       (acc, col) => ({ ...acc, [col.id || col.accessor]: true }),
@@ -307,15 +387,60 @@ function ListView<T extends object = any>({
   }
 
   const filterControlsRef = useRef<{ clearFilters: () => void }>(null);
+  const treeFilterControlsRef = useRef<{ clearFilters: () => void }>(null);
+  const treeExpandAllRef = useRef<(() => void) | null>(null);
+  const treeCollapseAllRef = useRef<(() => void) | null>(null);
+  const treeClearSelectionRef = useRef<(() => void) | null>(null);
 
   const handleClearFilterControls = useCallback(() => {
     if (query.filters) {
       filterControlsRef.current?.clearFilters();
+      treeFilterControlsRef.current?.clearFilters();
     }
   }, [query.filters]);
 
+  const handleTreeExpandAll = useCallback(() => {
+    treeExpandAllRef.current?.();
+  }, []);
+
+  const handleTreeCollapseAll = useCallback(() => {
+    treeCollapseAllRef.current?.();
+  }, []);
+
+  const clearBookFilter = useCallback(() => {
+    const bookFilterIndex = treeFilters.findIndex(f => f.id === 'book_filter');
+    if (bookFilterIndex >= 0) {
+      setTreeInternalFilters(prevFilters => {
+        const newFilters = [...prevFilters];
+        newFilters[bookFilterIndex] = { ...newFilters[bookFilterIndex], value: undefined };
+        return newFilters;
+      });
+      treeFilterControlsRef.current?.clearFilters();
+    }
+  }, [treeFilters]);
+
   const cardViewEnabled = Boolean(renderCard);
+  
+  const [treeInternalFilters, setTreeInternalFilters] = useState<InternalFilter[]>(
+    treeFilters.map(filter => ({
+      id: filter.id,
+      operator: filter.operator || FilterOperator.Equals,
+      value: undefined,
+    })),
+  );
+
+  const updateTreeFilterValue = useCallback(
+    (index: number, value: FilterValue['value']) => {
+      setTreeInternalFilters(prevFilters => {
+        const newFilters = [...prevFilters];
+        newFilters[index] = { ...newFilters[index], value };
+        return newFilters;
+      });
+    },
+    [],
+  );
   const [showBulkTagModal, setShowBulkTagModal] = useState<boolean>(false);
+  const [showAllDashboards, setShowAllDashboards] = useState(false);
 
   useEffect(() => {
     // discard selections if bulk select is disabled
@@ -333,7 +458,7 @@ function ListView<T extends object = any>({
       {allowBulkTagActions && (
         <BulkTagModal
           show={showBulkTagModal}
-          selected={selectedFlatRows}
+          selected={effectiveSelectedRows}
           refreshData={refreshData}
           resourceName={bulkTagResourceName}
           addSuccessToast={addSuccessToast}
@@ -344,9 +469,18 @@ function ListView<T extends object = any>({
       <div data-test={className} className={`superset-list-view ${className}`}>
         <div className="header">
           {cardViewEnabled && (
-            <ViewModeToggle mode={viewMode} setMode={setViewMode} />
+            <ViewModeToggle mode={viewMode} setMode={setViewMode} showTreeView={!!renderTree} />
           )}
           <div className="controls">
+            {viewMode === 'tree' && treeData?.books && treeSearchSelectRef?.current && (
+              <TreeSearch 
+                books={treeData.books} 
+                onSelect={treeSearchSelectRef.current}
+                filters={internalFilters}
+                treeFilters={treeInternalFilters}
+                showAllDashboards={showAllDashboards}
+              />
+            )}
             {filterable && (
               <FilterControls
                 ref={filterControlsRef}
@@ -354,6 +488,53 @@ function ListView<T extends object = any>({
                 internalFilters={internalFilters}
                 updateFilterValue={applyFilterValue}
               />
+            )}
+            {viewMode === 'tree' && treeFilters.length > 0 && (
+              <>
+                <div style={{ opacity: showAllDashboards ? 0.5 : 1, pointerEvents: showAllDashboards ? 'none' : 'auto' }}>
+                  <FilterControls
+                    ref={treeFilterControlsRef}
+                    filters={treeFilters}
+                    internalFilters={treeInternalFilters}
+                    updateFilterValue={updateTreeFilterValue}
+                  />
+                </div>
+                <AllDashboardsButton
+                  buttonStyle={showAllDashboards ? 'primary' : 'default'}
+                  onClick={() => setShowAllDashboards(!showAllDashboards)}
+                  data-test="all-dashboards-button"
+                >
+                  {t('Все дашборды')}
+                </AllDashboardsButton>
+                <TreeControlsContainer>
+                  <StyledExpandIcon
+                    role="button"
+                    tabIndex={0}
+                    onClick={handleTreeExpandAll}
+                    data-test="expand-all-button"
+                    title={t('Развернуть все')}
+                    onKeyDown={(e: React.KeyboardEvent) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleTreeExpandAll();
+                      }
+                    }}
+                  />
+                  <StyledCollapseIcon
+                    role="button"
+                    tabIndex={0}
+                    onClick={handleTreeCollapseAll}
+                    data-test="collapse-all-button"
+                    title={t('Свернуть все')}
+                    onKeyDown={(e: React.KeyboardEvent) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleTreeCollapseAll();
+                      }
+                    }}
+                  />
+                </TreeControlsContainer>
+              </>
             )}
             {viewMode === 'card' && cardSortSelectOptions && (
               <CardSortSelect
@@ -375,16 +556,22 @@ function ListView<T extends object = any>({
               message={
                 <>
                   <div className="selectedCopy" data-test="bulk-select-copy">
-                    {renderBulkSelectCopy(selectedFlatRows)}
+                    {renderBulkSelectCopy(effectiveSelectedRows)}
                   </div>
-                  {Boolean(selectedFlatRows.length) && (
+                  {Boolean(effectiveSelectedRows.length) && (
                     <>
                       <span
                         data-test="bulk-select-deselect-all"
                         role="button"
                         tabIndex={0}
                         className="deselect-all"
-                        onClick={() => toggleAllRowsSelected(false)}
+                        onClick={() => {
+                          if (viewMode === 'tree') {
+                            treeClearSelectionRef.current?.();
+                          } else {
+                            toggleAllRowsSelected(false);
+                          }
+                        }}
                       >
                         {t('Deselect all')}
                       </span>
@@ -397,7 +584,7 @@ function ListView<T extends object = any>({
                           cta
                           onClick={() =>
                             action.onSelect(
-                              selectedFlatRows.map(r => r.original),
+                              effectiveSelectedRows.map(r => r.original),
                             )
                           }
                         >
@@ -444,6 +631,15 @@ function ListView<T extends object = any>({
               columnsForWrapText={columnsForWrapText}
             />
           )}
+          {viewMode === 'tree' && renderTree && renderTree(
+            internalFilters, 
+            treeInternalFilters, 
+            showAllDashboards,
+            treeExpandAllRef,
+            treeCollapseAllRef,
+            treeClearSelectionRef,
+            clearBookFilter
+          )}
           {!loading && rows.length === 0 && (
             <EmptyWrapper className={viewMode}>
               {query.filters ? (
@@ -465,7 +661,7 @@ function ListView<T extends object = any>({
           )}
         </div>
       </div>
-      {rows.length > 0 && (
+      {rows.length > 0 && viewMode !== 'tree' && (
         <div className="pagination-container">
           <Pagination
             totalPages={pageCount || 0}

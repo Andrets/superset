@@ -18,7 +18,9 @@
  */
 import React from 'react';
 import {
+  ChartDataResponseResult,
   ensureIsArray,
+  GenericDataType,
   isAdhocColumn,
   isPhysicalColumn,
   QueryFormMetric,
@@ -33,7 +35,7 @@ import {
   Dataset,
   getStandardizedControls,
 } from '@superset-ui/chart-controls';
-import { MetricsLayoutEnum } from '../types';
+import { DEFAULT_PIVOT_CONFIG_FORM_LAYOUT, MetricsLayoutEnum } from '../types';
 
 const config: ControlPanelConfig = {
   controlPanelSections: [

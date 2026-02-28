@@ -59,12 +59,15 @@ function formatValue(
 export function formatColumnValue(
   column: DataColumnMeta,
   value: DataRecordValue,
+  customFormatter?: any,
 ) {
   const { dataType, formatter, config = {} } = column;
   const isNumber = dataType === GenericDataType.Numeric;
   const smallNumberFormatter =
     config.d3SmallNumberFormat === undefined
-      ? formatter
+      ? customFormatter
+        ? customFormatter
+        : formatter
       : config.currencyFormat
         ? new CurrencyFormatter({
             d3Format: config.d3SmallNumberFormat,
@@ -74,7 +77,9 @@ export function formatColumnValue(
   return formatValue(
     isNumber && typeof value === 'number' && Math.abs(value) < 1
       ? smallNumberFormatter
-      : formatter,
+      : customFormatter && typeof value === 'number'
+        ? customFormatter
+        : formatter,
     value,
   );
 }

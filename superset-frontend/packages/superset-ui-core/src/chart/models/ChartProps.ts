@@ -155,6 +155,11 @@ export default class ChartProps<FormData extends RawFormData = RawFormData> {
 
   theme: SupersetTheme;
 
+  selectedSelectors?: {
+    selectedMarkets?: string[];
+    selectedProducts?: string[];
+  };
+
   constructor(config: ChartPropsConfig & { formData?: FormData } = {}) {
     const {
       annotationData = {},
@@ -176,6 +181,7 @@ export default class ChartProps<FormData extends RawFormData = RawFormData> {
       inContextMenu = false,
       emitCrossFilters = false,
       theme,
+      selectedSelectors,
     } = config;
     this.width = width;
     this.height = height;
@@ -198,6 +204,7 @@ export default class ChartProps<FormData extends RawFormData = RawFormData> {
     this.inContextMenu = inContextMenu;
     this.emitCrossFilters = emitCrossFilters;
     this.theme = theme;
+    this.selectedSelectors = selectedSelectors;
   }
 }
 
@@ -223,6 +230,7 @@ ChartProps.createSelector = function create(): ChartPropsSelector {
     input => input.inContextMenu,
     input => input.emitCrossFilters,
     input => input.theme,
+    input => input.selectedSelectors,
     (
       annotationData,
       datasource,
@@ -243,6 +251,7 @@ ChartProps.createSelector = function create(): ChartPropsSelector {
       inContextMenu,
       emitCrossFilters,
       theme,
+      selectedSelectors,
     ) =>
       new ChartProps({
         annotationData,
@@ -264,6 +273,7 @@ ChartProps.createSelector = function create(): ChartPropsSelector {
         inContextMenu,
         emitCrossFilters,
         theme,
+        selectedSelectors,
       }),
   );
 };

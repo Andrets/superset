@@ -21,6 +21,7 @@ import { ensureIsArray, t } from '@superset-ui/core';
 import { cloneDeep } from 'lodash';
 import {
   ControlPanelConfig,
+  ControlPanelsContainerProps,
   ControlPanelSectionConfig,
   ControlSetRow,
   ControlSubSectionHeader,
@@ -33,12 +34,20 @@ import {
 import { DEFAULT_FORM_DATA } from './types';
 import { EchartsTimeseriesSeriesType } from '../Timeseries/types';
 import {
+  hideHeader,
   legendSection,
   minorTicks,
   richTooltipSection,
+  showHeaderMetrics,
+  showXAxisControl,
+  showYAxisControl,
   truncateXAxis,
   xAxisBounds,
   xAxisLabelRotation,
+  xAxisTruncateSection,
+  yAxisTruncateSection,
+  seriesLabelPlacementSection,
+  othersSection,
 } from '../controls';
 
 const {
@@ -197,6 +206,33 @@ function createCustomizeSection(
         },
       },
     ],
+    ...seriesLabelPlacementSection.map(el => [
+      {
+        ...el[0],
+        name: `${el[0].name}${controlSuffix}`,
+        config: {
+          ...el[0].config,
+          visibility: ({ controls }: ControlPanelsContainerProps) =>
+            el[0].name === 'seriesLabelPlacement'
+              ? Boolean(controls?.[`show_value${controlSuffix}`]?.value)
+              : Boolean(
+                controls?.[`seriesLabelPlacement${controlSuffix}`]
+                  ?.value === 'custom',
+              )
+        },
+      },
+    ]),
+    [{
+      name: `seriesLabelAutoIndent${controlSuffix}`,
+      config: {
+        type: 'CheckboxControl',
+        label: t('Series label auto indent'),
+        default: false,
+        renderTrigger: true,
+        visibility: ({ controls }: ControlPanelsContainerProps) =>
+          Boolean(controls?.[`seriesType${controlSuffix}`]?.value === EchartsTimeseriesSeriesType.Scatter),
+      },
+    }],
     [
       {
         name: `opacity${controlSuffix}`,
@@ -287,7 +323,7 @@ const config: ControlPanelConfig = {
     {
       label: t('Shared query fields'),
       expanded: true,
-      controlSetRows: [['x_axis'], ['time_grain_sqla']],
+      controlSetRows: [['x_axis_substitute'], ['x_axis'], ['time_grain_sqla']],
     },
     createQuerySection(t('Query A'), ''),
     createAdvancedAnalyticsSection(t('Advanced analytics Query A'), ''),
@@ -296,12 +332,32 @@ const config: ControlPanelConfig = {
     sections.annotationsAndLayersControls,
     sections.titleControls,
     {
+      label: t('Display settings'),
+      expanded: true,
+      controlSetRows: [[hideHeader], [showHeaderMetrics]],
+    },
+    {
       label: t('Chart Options'),
       expanded: true,
       controlSetRows: [
         ['color_scheme'],
         ...createCustomizeSection(t('Query A'), ''),
         ...createCustomizeSection(t('Query B'), 'B'),
+        [
+          {
+            name: 'valueFontSize',
+            config: {
+              type: 'TextControl',
+              label: t('Value font size'),
+              renderTrigger: true,
+              isInt: true,
+              default: DEFAULT_FORM_DATA.valueFontSize,
+              description: t('Font size for value labels'),
+              visibility: ({ controls }: any) =>
+                Boolean(controls?.show_value?.value),
+            },
+          },
+        ],
         [
           {
             name: 'zoomable',
@@ -317,11 +373,15 @@ const config: ControlPanelConfig = {
         [minorTicks],
         ...legendSection,
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
+        [showXAxisControl],
+        ...xAxisTruncateSection,
         ['x_axis_time_format'],
         [xAxisLabelRotation],
         ...richTooltipSection,
         // eslint-disable-next-line react/jsx-key
         [<ControlSubSectionHeader>{t('Y Axis')}</ControlSubSectionHeader>],
+        [showYAxisControl],
+        ...yAxisTruncateSection,
         [
           {
             name: 'minorSplitLine',
@@ -360,9 +420,9 @@ const config: ControlPanelConfig = {
               default: yAxisBounds,
               description: t(
                 'Bounds for the primary Y-axis. When left empty, the bounds are ' +
-                  'dynamically defined based on the min/max of the data. Note that ' +
-                  "this feature will only expand the axis range. It won't " +
-                  "narrow the data's extent.",
+                'dynamically defined based on the min/max of the data. Note that ' +
+                "this feature will only expand the axis range. It won't " +
+                "narrow the data's extent.",
               ),
             },
           },
@@ -449,6 +509,12 @@ const config: ControlPanelConfig = {
           },
         ],
       ],
+    },
+    sections.factsSettingsControls,
+    {
+      label: t('Others'),
+      expanded: true,
+      controlSetRows: othersSection,
     },
   ],
   formDataOverrides: formData => {

@@ -33,6 +33,9 @@ interface SearchHeaderProps extends BaseFilter {
 }
 
 const Container = styled.div`
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
   width: ${SELECT_WIDTH}px;
 `;
 

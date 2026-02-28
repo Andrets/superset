@@ -209,6 +209,7 @@ const SliceHeader: FC<SliceHeaderProps> = ({
             canEdit={editMode}
             onSaveTitle={updateSliceName}
             showTooltip={false}
+            openInNewTab={canExplore}
             url={canExplore ? exploreUrl : undefined}
           />
         </Tooltip>

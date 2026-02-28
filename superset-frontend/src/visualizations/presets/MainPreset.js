@@ -53,6 +53,7 @@ import {
   EchartsTimeseriesChartPlugin,
   EchartsTimeseriesBarChartPlugin,
   EchartsTimeseriesLineChartPlugin,
+  EchartsTimeseriesBarMultipleChartPlugin,
   EchartsTimeseriesScatterChartPlugin,
   EchartsTimeseriesSmoothLineChartPlugin,
   EchartsTimeseriesStepChartPlugin,
@@ -64,8 +65,10 @@ import {
   EchartsMixedTimeseriesChartPlugin,
   EchartsTreeChartPlugin,
   EchartsSunburstChartPlugin,
-  EchartsBubbleChartPlugin,
+  // EchartsBubbleChartPlugin,
   EchartsWaterfallChartPlugin,
+  EchartsCustomBubbleChartPlugin,
+  EchartsCustomBarStackPlugin,
 } from '@superset-ui/plugin-chart-echarts';
 import {
   SelectFilterPlugin,
@@ -75,6 +78,7 @@ import {
   TimeGrainFilterPlugin,
 } from 'src/filters/components';
 import { PivotTableChartPlugin as PivotTableChartPluginV2 } from '@superset-ui/plugin-chart-pivot-table';
+import { CustomPivotTableChartPlugin } from '@superset-ui/plugin-chart-custom-pivot-table';
 import { HandlebarsChartPlugin } from '@superset-ui/plugin-chart-handlebars';
 import { PopKPIPlugin } from '@superset-ui/plugin-chart-period-over-period-kpi';
 import { FilterPlugins } from 'src/constants';
@@ -123,6 +127,9 @@ export default class MainPreset extends Preset {
         new PartitionChartPlugin().configure({ key: 'partition' }),
         new EchartsPieChartPlugin().configure({ key: 'pie' }),
         new PivotTableChartPluginV2().configure({ key: 'pivot_table_v2' }),
+        new CustomPivotTableChartPlugin().configure({
+          key: 'custom_pivot_table',
+        }),
         new RoseChartPlugin().configure({ key: 'rose' }),
         new SankeyChartPlugin().configure({ key: 'sankey' }),
         new TableChartPlugin().configure({ key: 'table' }),
@@ -139,6 +146,9 @@ export default class MainPreset extends Preset {
         new EchartsTimeseriesBarChartPlugin().configure({
           key: 'echarts_timeseries_bar',
         }),
+        new EchartsTimeseriesBarMultipleChartPlugin().configure({
+          key: 'echarts_timeseries_bar_multiple',
+        }),
         new EchartsTimeseriesLineChartPlugin().configure({
           key: 'echarts_timeseries_line',
         }),
@@ -154,6 +164,12 @@ export default class MainPreset extends Preset {
         new EchartsWaterfallChartPlugin().configure({
           key: 'waterfall',
         }),
+        new EchartsCustomBubbleChartPlugin().configure({
+          key: 'bubble-custom',
+        }),
+        new EchartsCustomBarStackPlugin().configure({
+          key: 'bar-custom-stack',
+        }),
         new SelectFilterPlugin().configure({ key: FilterPlugins.Select }),
         new RangeFilterPlugin().configure({ key: FilterPlugins.Range }),
         new TimeFilterPlugin().configure({ key: FilterPlugins.Time }),
@@ -166,7 +182,7 @@ export default class MainPreset extends Preset {
         new EchartsTreeChartPlugin().configure({ key: 'tree_chart' }),
         new EchartsSunburstChartPlugin().configure({ key: 'sunburst_v2' }),
         new HandlebarsChartPlugin().configure({ key: 'handlebars' }),
-        new EchartsBubbleChartPlugin().configure({ key: 'bubble_v2' }),
+        // new EchartsBubbleChartPlugin().configure({ key: 'bubble_v2' }),
         ...experimentalPlugins,
       ],
     });

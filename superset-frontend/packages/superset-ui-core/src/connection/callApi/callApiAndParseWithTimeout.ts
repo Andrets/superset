@@ -27,13 +27,16 @@ export default async function callApiAndParseWithTimeout<
 >({
   timeout,
   parseMethod,
+  useStreaming,
   ...rest
-}: { timeout?: ClientTimeout; parseMethod?: T } & CallApi) {
+}: { timeout?: ClientTimeout; parseMethod?: T } & CallApi & {
+    useStreaming?: boolean;
+  }) {
   const apiPromise = callApi(rest);
   const racedPromise =
     typeof timeout === 'number' && timeout > 0
       ? Promise.race([apiPromise, rejectAfterTimeout<Response>(timeout)])
       : apiPromise;
 
-  return parseResponse(racedPromise, parseMethod);
+  return parseResponse(racedPromise, parseMethod, useStreaming);
 }

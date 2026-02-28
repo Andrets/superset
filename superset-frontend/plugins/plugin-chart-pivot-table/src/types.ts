@@ -29,6 +29,7 @@ import {
   TimeGranularity,
   ContextMenuFilters,
   Currency,
+  GenericDataType,
 } from '@superset-ui/core';
 import { ColorFormatters } from '@superset-ui/chart-controls';
 
@@ -50,6 +51,11 @@ export enum MetricsLayoutEnum {
   COLUMNS = 'COLUMNS',
 }
 
+export interface CustomPivotTableColumnConfig {
+  isVerticalOrHorizontal?: boolean;
+  columnLength?: number;
+}
+
 interface PivotTableCustomizeProps {
   groupbyRows: QueryFormColumn[];
   groupbyColumns: QueryFormColumn[];
@@ -64,6 +70,7 @@ interface PivotTableCustomizeProps {
   colSubtotalPosition: boolean;
   colTotals: boolean;
   colSubTotals: boolean;
+  columnConfig?: Record<string, CustomPivotTableColumnConfig>;
   rowTotals: boolean;
   rowSubTotals: boolean;
   valueFormat: string;
@@ -97,3 +104,17 @@ export type PivotTableProps = PivotTableStylesProps &
   PivotTableCustomizeProps & {
     data: DataRecord[];
   };
+
+export type ColumnConfigFormItem = 'isVerticalOrHorizontal' | 'columnLength';
+
+export type ColumnConfigFormLayout = Record<
+  GenericDataType,
+  ColumnConfigFormItem[][]
+>;
+
+export const DEFAULT_PIVOT_CONFIG_FORM_LAYOUT: ColumnConfigFormLayout = {
+  [GenericDataType.String]: [['isVerticalOrHorizontal'], ['columnLength']],
+  [GenericDataType.Numeric]: [['isVerticalOrHorizontal'], ['columnLength']],
+  [GenericDataType.Temporal]: [['isVerticalOrHorizontal'], ['columnLength']],
+  [GenericDataType.Boolean]: [['isVerticalOrHorizontal'], ['columnLength']],
+};

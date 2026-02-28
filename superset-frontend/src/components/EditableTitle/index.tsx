@@ -39,6 +39,7 @@ export interface EditableTitleProps {
   certifiedBy?: string;
   certificationDetails?: string;
   url?: string;
+  openInNewTab?: boolean;
 }
 
 const StyledCertifiedBadge = styled(CertifiedBadge)`
@@ -60,6 +61,7 @@ export default function EditableTitle({
   certifiedBy,
   certificationDetails,
   url,
+  openInNewTab = false,
   // rest is related to title tooltip
   ...rest
 }: EditableTitleProps) {
@@ -222,6 +224,7 @@ export default function EditableTitle({
     titleComponent = url ? (
       <Link
         to={url}
+        target={openInNewTab ? '_blank' : '_self'}
         data-test="editable-title-input"
         css={(theme: SupersetTheme) => css`
           color: ${theme.colors.grayscale.dark1};

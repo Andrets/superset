@@ -34,6 +34,11 @@ import {
 } from '@superset-ui/core';
 import { SeriesOption } from 'echarts';
 import {
+  MarkArea1DDataItemOption,
+  MarkArea2DDataItemOption,
+} from 'echarts/types/src/component/marker/MarkAreaModel';
+import { MarkLine1DDataItemOption } from 'echarts/types/src/component/marker/MarkLineModel';
+import {
   CallbackDataParams,
   DefaultStatesMixin,
   ItemStyleOption,
@@ -44,18 +49,18 @@ import {
   ZRLineType,
 } from 'echarts/types/src/util/types';
 import {
-  MarkArea1DDataItemOption,
-  MarkArea2DDataItemOption,
-} from 'echarts/types/src/component/marker/MarkAreaModel';
-import { MarkLine1DDataItemOption } from 'echarts/types/src/component/marker/MarkLineModel';
-import { extractForecastSeriesContext } from '../utils/forecast';
-import {
   EchartsTimeseriesSeriesType,
   ForecastSeriesEnum,
   LegendOrientation,
   StackType,
 } from '../types';
+import { extractForecastSeriesContext } from '../utils/forecast';
 
+import {
+  OpacityEnum,
+  StackControlsValue,
+  TIMESERIES_CONSTANTS,
+} from '../constants';
 import {
   evalFormula,
   extractRecordAnnotations,
@@ -63,11 +68,6 @@ import {
   parseAnnotationOpacity,
 } from '../utils/annotation';
 import { getChartPadding } from '../utils/series';
-import {
-  OpacityEnum,
-  StackControlsValue,
-  TIMESERIES_CONSTANTS,
-} from '../constants';
 
 // based on weighted wiggle algorithm
 // source: https://ieeexplore.ieee.org/document/4658136
@@ -166,6 +166,8 @@ export function transformSeries(
     isHorizontal?: boolean;
     lineStyle?: LineStyleOption;
     queryIndex?: number;
+    minBarPercent?: number;
+    valueFontSize?: number;
   },
 ): SeriesOption | undefined {
   const { name } = series;
@@ -192,7 +194,18 @@ export function transformSeries(
     sliceId,
     isHorizontal = false,
     queryIndex = 0,
+    minBarPercent = 0,
+    valueFontSize = 11,
   } = opts;
+
+  // let seriesTotal = 0;
+  // if (minBarPercent > 0 && series.data) {
+  //   seriesTotal = (series.data as any[]).reduce((sum, point) => {
+  //     const value = isHorizontal ? point[0] : point[1];
+  //     return sum + (typeof value === 'number' ? Math.abs(value) : 0);
+  //   }, 0);
+  // }
+
   const contexts = seriesContexts[name || ''] || [];
   const hasForecast =
     contexts.includes(ForecastSeriesEnum.ForecastTrend) ||
@@ -311,7 +324,8 @@ export function transformSeries(
     symbolSize: markerSize,
     label: {
       show: !!showValue,
-      position: isHorizontal ? 'right' : 'top',
+      position: onlyTotal ? (isHorizontal ? 'right' : 'top') : 'inside',
+      fontSize: valueFontSize,
       formatter: (params: any) => {
         const { value, dataIndex, seriesIndex, seriesName } = params;
         const numericValue = isHorizontal ? value[0] : value[1];
@@ -320,6 +334,18 @@ export function transformSeries(
         if (!formatter) {
           return numericValue;
         }
+
+        // if (
+        //   minBarPercent > 0 &&
+        //   seriesTotal > 0 &&
+        //   typeof numericValue === 'number'
+        // ) {
+        //   const barPercentage = (Math.abs(numericValue) / seriesTotal) * 100;
+        //   if (barPercentage < minBarPercent) {
+        //     return '';
+        //   }
+        // }
+
         if (!stack && isSelectedLegend) {
           return formatter(numericValue);
         }
@@ -554,6 +580,7 @@ export function getPadding(
   addYAxisTitleOffset: boolean,
   zoomable: boolean,
   margin?: string | number | null,
+  paddingRight?: number,
   addXAxisTitleOffset?: boolean,
   yAxisTitlePosition?: string,
   yAxisTitleMargin?: number,
@@ -589,9 +616,9 @@ export function getPadding(
             (Number(yAxisTitleMargin) || 0)
           : TIMESERIES_CONSTANTS.gridOffsetLeft,
       right:
-        showLegend && legendOrientation === LegendOrientation.Right
+        (showLegend && legendOrientation === LegendOrientation.Right
           ? 0
-          : TIMESERIES_CONSTANTS.gridOffsetRight,
+          : TIMESERIES_CONSTANTS.gridOffsetRight) + Number(paddingRight),
     },
     isHorizontal,
   );

@@ -141,14 +141,5 @@ export const Styles = styled.div`
       background-color: ${theme.colors.primary.light4};
       cursor: pointer;
     }
-
-    .vertical-header {
-      writing-mode: vertical-rl;
-      transform: rotate(180deg);
-      max-height: 120px;
-    }
-
-    .horizontal-header {
-    }
   `}
 `;

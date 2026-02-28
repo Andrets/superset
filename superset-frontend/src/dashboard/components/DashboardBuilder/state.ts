@@ -16,11 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useSelector } from 'react-redux';
 import { useCallback, useEffect, useState } from 'react';
+import { useSelector } from 'react-redux';
 import { URL_PARAMS } from 'src/constants';
-import { getUrlParam } from 'src/utils/urlUtils';
 import { RootState } from 'src/dashboard/types';
+import { getUrlParam } from 'src/utils/urlUtils';
 import {
   useFilters,
   useNativeFiltersDataMask,
@@ -32,13 +32,39 @@ export const useNativeFilters = () => {
   const canEdit = useSelector<RootState, boolean>(
     ({ dashboardInfo }) => dashboardInfo.dash_edit_perm,
   );
+  const defaultDasboardTab = useSelector<RootState>(
+    ({ selectors }) => selectors.defaultDasboardTab,
+  );
 
   const filters = useFilters();
   const filterValues = Object.values(filters);
   const expandFilters = getUrlParam(URL_PARAMS.expandFilters);
-  const [dashboardFiltersOpen, setDashboardFiltersOpen] = useState(
-    expandFilters ?? !!filterValues.length,
+
+  const [dashboardSelectorsOpen, setDashboardSelectorsOpen] = useState(
+    defaultDasboardTab === 'selectors',
   );
+  const [dashboardCustomizerOpen, setDashboardCustomizerOpen] = useState(false);
+  const [dashboardSelectorsSetOpen, setDashboardSelectorsSetOpen] =
+    useState(false);
+  const [dashboardFiltersOpen, setDashboardFiltersOpen] = useState(
+    defaultDasboardTab === 'filters' ||
+      ((expandFilters && !dashboardSelectorsOpen) ?? !!filterValues.length),
+  );
+
+  useEffect(() => {
+    if (defaultDasboardTab === 'filters') {
+      setDashboardSelectorsOpen(false);
+      setDashboardCustomizerOpen(false);
+      setDashboardSelectorsSetOpen(false);
+      setDashboardFiltersOpen(true);
+    }
+    if (defaultDasboardTab === 'selectors') {
+      setDashboardSelectorsOpen(true);
+      setDashboardCustomizerOpen(false);
+      setDashboardSelectorsSetOpen(false);
+      setDashboardFiltersOpen(false);
+    }
+  }, [defaultDasboardTab]);
 
   const nativeFiltersEnabled =
     canEdit || (!canEdit && filterValues.length !== 0);
@@ -47,16 +73,14 @@ export const useNativeFilters = () => {
     filter => filter.requiredFirst,
   );
   const dataMask = useNativeFiltersDataMask();
+
+  const missingInitialFilters = requiredFirstFilter
+    .filter(({ id }) => dataMask[id]?.filterState?.value === undefined)
+    .map(({ name }) => name);
   const showDashboard =
     isInitialized ||
     !nativeFiltersEnabled ||
-    !(
-      nativeFiltersEnabled &&
-      requiredFirstFilter.length &&
-      requiredFirstFilter.find(
-        ({ id }) => dataMask[id]?.filterState?.value === undefined,
-      )
-    );
+    missingInitialFilters.length === 0;
 
   const toggleDashboardFiltersOpen = useCallback(
     (visible?: boolean) => {
@@ -65,12 +89,40 @@ export const useNativeFilters = () => {
     [dashboardFiltersOpen],
   );
 
+  const toggleDashboardSelectorsOpen = useCallback(
+    (visible?: boolean) => {
+      setDashboardSelectorsOpen(visible ?? !dashboardSelectorsOpen);
+    },
+    [dashboardSelectorsOpen],
+  );
+  const toggleDashboardCustomizerOpen = useCallback(
+    (visible?: boolean) => {
+      setDashboardCustomizerOpen(visible ?? !dashboardCustomizerOpen);
+    },
+    [dashboardCustomizerOpen],
+  );
+  const toggleDashboardSelectorsSetOpen = useCallback(
+    (visible?: boolean) => {
+      setDashboardSelectorsSetOpen(visible ?? !dashboardSelectorsSetOpen);
+    },
+    [dashboardSelectorsSetOpen],
+  );
+
   useEffect(() => {
+    
+    //если проставлена опция открытия вкладки с фильтрами по умолчанию
+    if (defaultDasboardTab === 'filters') {
+      return
+    }
+
+
     if (
       expandFilters === false ||
+      dashboardSelectorsOpen === true ||
       (filterValues.length === 0 && nativeFiltersEnabled)
     ) {
       toggleDashboardFiltersOpen(false);
+      // toggleDashboardSelectorsOpen(false);
     } else {
       toggleDashboardFiltersOpen(true);
     }
@@ -84,8 +136,15 @@ export const useNativeFilters = () => {
 
   return {
     showDashboard,
+    missingInitialFilters,
     dashboardFiltersOpen,
+    dashboardSelectorsOpen,
+    dashboardCustomizerOpen,
+    dashboardSelectorsSetOpen,
     toggleDashboardFiltersOpen,
+    toggleDashboardSelectorsOpen,
+    toggleDashboardCustomizerOpen,
+    toggleDashboardSelectorsSetOpen,
     nativeFiltersEnabled,
   };
 };

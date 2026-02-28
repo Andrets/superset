@@ -17,6 +17,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { MetricsSeriesType, SortSeriesType } from '@superset-ui/chart-controls';
 import {
   AxisType,
   ChartDataResponseResult,
@@ -24,16 +25,19 @@ import {
   DataRecordValue,
   DTTM_ALIAS,
   ensureIsArray,
+  findInCols,
+  formatFulldesc,
   GenericDataType,
   LegendState,
   normalizeTimestamp,
   NumberFormats,
   NumberFormatter,
+  sortBySelector,
   SupersetTheme,
+  t,
   TimeFormatter,
   ValueFormatter,
 } from '@superset-ui/core';
-import { SortSeriesType } from '@superset-ui/chart-controls';
 import { format, LegendComponentOption, SeriesOption } from 'echarts';
 import { maxBy, meanBy, minBy, orderBy, sumBy } from 'lodash';
 import {
@@ -41,13 +45,13 @@ import {
   StackControlsValue,
   TIMESERIES_CONSTANTS,
 } from '../constants';
+import { defaultLegendPadding } from '../defaults';
 import {
   EchartsTimeseriesSeriesType,
   LegendOrientation,
   LegendType,
   StackType,
 } from '../types';
-import { defaultLegendPadding } from '../defaults';
 
 function isDefined<T>(value: T | undefined | null): boolean {
   return value !== undefined && value !== null;
@@ -77,7 +81,7 @@ export function extractDataTotalValues(
         if (legendState && !legendState[curr]) {
           return prev;
         }
-        const value = datum[curr] || 0;
+        const value = transformNumeric(datum[curr]) || 0;
         return prev + (value as number);
       }, 0);
       totalStackedValues.push(values);
@@ -88,6 +92,12 @@ export function extractDataTotalValues(
     totalStackedValues,
     thresholdValues,
   };
+}
+
+function transformNumeric(value:any) {
+  if (!value || typeof value === 'number') return value
+   const canBeNumber = !isNaN(value) && !isNaN(parseFloat(value)) 
+  return canBeNumber? +value:undefined
 }
 
 export function extractShowValueIndexes(
@@ -134,6 +144,8 @@ export function sortAndFilterSeries(
   extraMetricLabels: any[],
   sortSeriesType?: SortSeriesType,
   sortSeriesAscending?: boolean,
+  selectedSelectors?: any,
+  yAxis?: string,
 ): string[] {
   const seriesNames = Object.keys(rows[0])
     .filter(key => key !== xAxis)
@@ -141,22 +153,45 @@ export function sortAndFilterSeries(
 
   let aggregator: (name: string) => { name: string; value: any };
 
-  switch (sortSeriesType) {
-    case SortSeriesType.Sum:
-      aggregator = name => ({ name, value: sumBy(rows, name) });
-      break;
-    case SortSeriesType.Min:
-      aggregator = name => ({ name, value: minBy(rows, name)?.[name] });
-      break;
-    case SortSeriesType.Max:
-      aggregator = name => ({ name, value: maxBy(rows, name)?.[name] });
-      break;
-    case SortSeriesType.Avg:
-      aggregator = name => ({ name, value: meanBy(rows, name) });
-      break;
-    default:
-      aggregator = name => ({ name, value: name.toLowerCase() });
-      break;
+  if (selectedSelectors && sortSeriesType === SortSeriesType.Name) {
+    let formedMap: Record<string, string[]> = {};
+
+    Object.keys(selectedSelectors)?.map(k => {
+      if (Array.isArray(selectedSelectors[k])) return;
+      const elem = selectedSelectors[k];
+    if (Array.isArray(elem)) {
+        formedMap[k] = elem.map(el => formatFulldesc(el, { type: 'short' }));
+      }
+    });
+
+    const mappedNames = seriesNames.map(name => ({
+      name: name,
+      formdeName: formatFulldesc(name, { type: 'short' }),
+    }));
+
+    const sorted = findInCols(mappedNames, selectedSelectors).map(
+      el => el.name,
+    );
+
+    return sortSeriesAscending ? sorted : sorted.reverse();
+  } else {
+    switch (sortSeriesType) {
+      case SortSeriesType.Sum:
+        aggregator = name => ({ name, value: sumBy(rows, name) });
+        break;
+      case SortSeriesType.Min:
+        aggregator = name => ({ name, value: minBy(rows, name)?.[name] });
+        break;
+      case SortSeriesType.Max:
+        aggregator = name => ({ name, value: maxBy(rows, name)?.[name] });
+        break;
+      case SortSeriesType.Avg:
+        aggregator = name => ({ name, value: meanBy(rows, name) });
+        break;
+      default:
+        aggregator = name => ({ name, value: name.toLowerCase() });
+        break;
+    }
   }
 
   const sortedValues = seriesNames.map(aggregator);
@@ -172,13 +207,17 @@ export function sortRows(
   rows: DataRecord[],
   totalStackedValues: number[],
   xAxis: string,
-  xAxisSortSeries: SortSeriesType,
   xAxisSortSeriesAscending: boolean,
+  xAxisSortAsc: boolean,
+  xAxisSort?: string,
+  xAxisSortSeries?: SortSeriesType,
+  selectedSelectors?: any,
 ) {
   const sortedRows = rows.map((row, idx) => {
     let sortKey: DataRecordValue = '';
     let aggregate: number | undefined;
     let entries = 0;
+
     Object.entries(row).forEach(([key, value]) => {
       const isValueDefined = isDefined(value);
       if (key === xAxis) {
@@ -220,6 +259,7 @@ export function sortRows(
           break;
       }
     });
+
     if (
       xAxisSortSeries === SortSeriesType.Avg &&
       entries > 0 &&
@@ -243,6 +283,21 @@ export function sortRows(
     };
   });
 
+  if (selectedSelectors) {
+    const returnData = findInCols(sortedRows, selectedSelectors);
+    // Преобразуем результат findInCols в нужный формат
+    const result = xAxisSortSeriesAscending ? returnData : returnData.reverse();
+    // .map((row: any) => {
+    //   const found = sortedRows.find(
+    //     ({ row: r }) =>
+    //       JSON.stringify(r) === JSON.stringify(row) ||
+    //       Object.keys(r).every(key => r[key] === row[key]),
+    //   );
+    //   return found || { row, totalStackedValue: 0 };
+    // }) as Array<{ row: DataRecord; totalStackedValue: number }>;
+    return result;
+  }
+
   return orderBy(
     sortedRows,
     ['value'],
@@ -250,25 +305,185 @@ export function sortRows(
   ).map(({ row, totalStackedValue }) => ({ row, totalStackedValue }));
 }
 
+/**
+ * Сортирует данные по выбранному правилу: по метрике, по оси X или по селекторам
+ */
+export function sortDataByCustomRule(
+  sortedRows: Array<{ row: DataRecord; totalStackedValue: number }>,
+  opts: {
+    enableCustomSort?: boolean;
+    customSortBy?: 'metric' | 'xAxis' | 'selectors';
+    customSortMetric?: string;
+    customSortAscending?: boolean;
+    xAxis?: string;
+    selectedSelectors?: any;
+  },
+): Array<{ row: DataRecord; totalStackedValue: number }> {
+  const {
+    enableCustomSort = false,
+    customSortBy,
+    customSortMetric,
+    customSortAscending = true,
+    xAxis = DTTM_ALIAS,
+    selectedSelectors,
+  } = opts;
+
+  // Если флаг выключен, возвращаем данные без изменений
+  if (!enableCustomSort || !customSortBy) {
+    return sortedRows;
+  }
+
+  // Сортировка по селекторам
+  if (customSortBy === 'selectors' && selectedSelectors) {
+    // Определяем, какой массив селекторов использовать
+    // Проверяем, какой из массивов повторяет все значения по оси X
+    const xAxisValues = sortedRows.map(({ row }) => String(row[xAxis] || ''));
+
+    // Проверяем selectedMarkets и selectedProducts
+    const selectorsMap: Record<string, string[]> = {};
+
+    if (
+      selectedSelectors.selectedMarkets &&
+      Array.isArray(selectedSelectors.selectedMarkets)
+    ) {
+      selectorsMap.mkt_name = selectedSelectors.selectedMarkets.map((el: any) =>
+        formatFulldesc(el, { type: 'short' }),
+      );
+    }
+
+    if (
+      selectedSelectors.selectedProducts &&
+      Array.isArray(selectedSelectors.selectedProducts)
+    ) {
+      selectorsMap.fulldesc = selectedSelectors.selectedProducts.map(
+        (el: any) => formatFulldesc(el, { type: 'short' }),
+      );
+    }
+
+    // Проверяем, какой массив соответствует значениям по оси X
+    const matchingKey = Object.keys(selectorsMap).find(key => {
+      const selectorValues = selectorsMap[key];
+      return xAxisValues.every(xVal =>
+        selectorValues.some(
+          selVal =>
+            formatFulldesc(xVal, { type: 'short' }).includes(selVal) ||
+            selVal.includes(formatFulldesc(xVal, { type: 'short' })),
+        ),
+      );
+    });
+
+    if (matchingKey && selectorsMap[matchingKey]) {
+      // Используем sortBySelector для сортировки по найденному селектору
+      const sortedXAxisValues = sortBySelector(xAxisValues, {
+        [matchingKey]: selectorsMap[matchingKey],
+      });
+
+      // Сортируем строки в соответствии с отсортированными значениями X
+      const sortedData = sortedXAxisValues
+        .map(xVal =>
+          sortedRows.find(
+            ({ row }) =>
+              formatFulldesc(String(row[xAxis] || ''), { type: 'short' }) ===
+              formatFulldesc(xVal, { type: 'short' }),
+          ),
+        )
+        .filter(Boolean) as Array<{
+        row: DataRecord;
+        totalStackedValue: number;
+      }>;
+
+      // Добавляем оставшиеся строки, которые не попали в селектор
+      const remainingRows = sortedRows.filter(
+        ({ row }) =>
+          !sortedXAxisValues.some(
+            xVal =>
+              formatFulldesc(String(row[xAxis] || ''), { type: 'short' }) ===
+              formatFulldesc(xVal, { type: 'short' }),
+          ),
+      );
+
+      return customSortAscending
+        ? [...sortedData, ...remainingRows]
+        : [...sortedData.reverse(), ...remainingRows];
+    }
+
+    // Если не нашли совпадение, используем findInCols и преобразуем результат
+    const foundRows = findInCols(sortedRows, selectedSelectors);
+    // Преобразуем результат findInCols в нужный формат
+    // return foundRows.map(
+    //   (row: any) =>
+    //     sortedRows.find(
+    //       ({ row: r }) =>
+    //         JSON.stringify(r) === JSON.stringify(row) ||
+    //         Object.keys(r).every(key => r[key] === row[key]),
+    //     ) || { row, totalStackedValue: 0 },
+    // ) as Array<{ row: DataRecord; totalStackedValue: number }>;
+    return customSortAscending ? foundRows : foundRows.reverse();
+  }
+
+  // Сортировка по метрике
+  if (customSortBy === 'metric' && customSortMetric) {
+    return orderBy(
+      sortedRows,
+      [
+        ({ row }) => {
+          const value = row[customSortMetric];
+          return typeof value === 'number' ? value : 0;
+        },
+      ],
+      [customSortAscending ? 'asc' : 'desc'],
+    );
+  }
+
+  // Сортировка по оси X
+  if (customSortBy === 'xAxis') {
+    return orderBy(
+      sortedRows,
+      [
+        ({ row }) => {
+          const value = row[xAxis];
+          if (typeof value === 'string') {
+            return value.toLowerCase();
+          }
+          if (typeof value === 'number') {
+            return value;
+          }
+          return String(value || '');
+        },
+      ],
+      [customSortAscending ? 'asc' : 'desc'],
+    );
+  }
+
+  return sortedRows;
+}
+
 export function extractSeries(
   data: DataRecord[],
   opts: {
     fillNeighborValue?: number;
     xAxis?: string;
+    yAxis?: string;
     extraMetricLabels?: string[];
     removeNulls?: boolean;
     stack?: StackType;
     totalStackedValues?: number[];
     isHorizontal?: boolean;
+    xAxisSortAsc?: boolean;
     sortSeriesType?: SortSeriesType;
     sortSeriesAscending?: boolean;
+    xAxisSort?: string;
     xAxisSortSeries?: SortSeriesType;
     xAxisSortSeriesAscending?: boolean;
+    minBarPercent?: number;
+    enableCustomSort?: boolean;
   } = {},
+  selectedSelectors: any,
 ): [SeriesOption[], number[], number | undefined] {
   const {
     fillNeighborValue,
     xAxis = DTTM_ALIAS,
+    yAxis,
     extraMetricLabels = [],
     removeNulls = false,
     stack = false,
@@ -277,7 +492,10 @@ export function extractSeries(
     sortSeriesType,
     sortSeriesAscending,
     xAxisSortSeries,
+    xAxisSort,
+    xAxisSortAsc,
     xAxisSortSeriesAscending,
+    enableCustomSort,
   } = opts;
   if (data.length === 0) return [[], [], undefined];
   const rows: DataRecord[] = data.map(datum => ({
@@ -290,20 +508,52 @@ export function extractSeries(
     extraMetricLabels,
     sortSeriesType,
     sortSeriesAscending,
+    selectedSelectors,
+    yAxis,
   );
-  const sortedRows =
-    isDefined(xAxisSortSeries) && isDefined(xAxisSortSeriesAscending)
-      ? sortRows(
-          rows,
-          totalStackedValues,
-          xAxis,
-          xAxisSortSeries!,
-          xAxisSortSeriesAscending!,
-        )
-      : rows.map((row, idx) => ({
-          row,
-          totalStackedValue: totalStackedValues[idx],
-        }));
+   let sortedRows: Array<{ row: DataRecord; totalStackedValue: number }> =
+    rows.map((row, idx) => ({
+      row,
+      totalStackedValue: totalStackedValues[idx],
+    }));
+    // selectedSelectors ||
+    // (isDefined(xAxisSortSeries) && isDefined(xAxisSortSeriesAscending))
+    //   ? sortRows(
+    //       rows,
+    //       totalStackedValues,
+    //       xAxis,
+    //       xAxisSortSeriesAscending || false,
+    //       xAxisSortAsc || false,
+    //       xAxisSort,
+    //       xAxisSortSeries,
+    //       selectedSelectors,
+    //     )
+    //   : rows.map((row, idx) => ({
+    //       row,
+    //       totalStackedValue: totalStackedValues[idx],
+    //     }));
+
+  // Применяем кастомную сортировку по флагу
+  const customSortBy =
+    xAxisSort === ('selectors_sort' as any)
+      ? 'selectors'
+      : xAxisSort === xAxis
+        ? 'xAxis'
+        : 'metric';
+  const customSortMetric =
+    xAxisSort === (('selectors_sort' as any) || xAxisSort === xAxis)
+      ? undefined
+      : xAxisSort;
+  const customSortAscending = xAxisSortAsc;
+
+  sortedRows = sortDataByCustomRule(sortedRows, {
+    enableCustomSort,
+    customSortBy,
+    customSortMetric,
+    customSortAscending,
+    xAxis,
+    selectedSelectors,
+  });
 
   let minPositiveValue: number | undefined;
   const finalSeries = sortedSeries.map(name => ({
@@ -433,10 +683,77 @@ export function getLegendProps(
     show,
     type,
     selected: legendState,
-    selector: ['all', 'inverse'],
+    selector: [
+      {
+        type: 'all',
+        title: t('All'),
+      },
+      {
+        type: 'inverse',
+        title: t('Inv.'),
+      },
+    ],
     selectorLabel: {
       fontFamily: theme.typography.families.sansSerif,
       fontSize: theme.typography.sizes.s,
+      color: theme.colors.grayscale.base,
+      borderColor: theme.colors.grayscale.base,
+    },
+  };
+  switch (orientation) {
+    case LegendOrientation.Left:
+      legend.left = 0;
+      break;
+    case LegendOrientation.Right:
+      legend.right = 0;
+      legend.top = zoomable ? TIMESERIES_CONSTANTS.legendRightTopOffset : 0;
+      break;
+    case LegendOrientation.Bottom:
+      legend.bottom = 0;
+      break;
+    case LegendOrientation.Top:
+    default:
+      legend.top = 0;
+      legend.right = zoomable ? TIMESERIES_CONSTANTS.legendTopRightOffset : 0;
+      break;
+  }
+  return legend;
+}
+
+export function getAdvancedLegendProps(
+  type: LegendType,
+  fontSize: number,
+  orientation: LegendOrientation,
+  show: boolean,
+  theme: SupersetTheme,
+  zoomable = false,
+  legendState?: LegendState,
+): LegendComponentOption | LegendComponentOption[] {
+  const legend: LegendComponentOption | LegendComponentOption[] = {
+    orient: [LegendOrientation.Top, LegendOrientation.Bottom].includes(
+      orientation,
+    )
+      ? 'horizontal'
+      : 'vertical',
+    show,
+    textStyle: {
+      fontSize,
+    },
+    type,
+    selected: legendState,
+    selector: [
+      {
+        type: 'all',
+        title: t('All'),
+      },
+      {
+        type: 'inverse',
+        title: t('Inv.'),
+      },
+    ],
+    selectorLabel: {
+      fontFamily: theme.typography.families.sansSerif,
+      fontSize,
       color: theme.colors.grayscale.base,
       borderColor: theme.colors.grayscale.base,
     },

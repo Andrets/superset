@@ -56,7 +56,7 @@ export default function ImageLoader({
 
   useEffect(() => {
     if (src) {
-      fetch(src)
+      fetch(src, { cache: 'no-cache' })
         .then(response => response.blob())
         .then(blob => {
           if (/image/.test(blob.type)) {

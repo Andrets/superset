@@ -63,7 +63,7 @@ export interface Filter {
 
 export type Filters = Filter[];
 
-export type ViewModeType = 'card' | 'table';
+export type ViewModeType = 'card' | 'table' | 'tree';
 
 export interface FilterValue {
   id: string;
@@ -85,6 +85,7 @@ export interface FetchDataConfig {
   pageSize: number;
   sortBy: SortColumn[];
   filters: FilterValue[];
+  orderId?: number;
 }
 
 export interface InternalFilter extends FilterValue {

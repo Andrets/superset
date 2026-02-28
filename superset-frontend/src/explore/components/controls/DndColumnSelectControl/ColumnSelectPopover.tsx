@@ -50,6 +50,8 @@ import {
 } from 'src/explore/constants';
 import { ExplorePageState } from 'src/explore/types';
 import useResizeButton from './useResizeButton';
+import { MockColsEditor } from '../MockColsEditor';
+import { useMockColumn } from './hooks/useMockColumn';
 
 const StyledSelect = styled(Select)`
   .metric-option {
@@ -73,6 +75,9 @@ interface ColumnSelectPopoverProps {
   getCurrentTab: (tab: string) => void;
   label: string;
   isTemporal?: boolean;
+  canSubstituteColumn?: boolean;
+  multi?: boolean;
+  formDataName?: string;
   setDatasetModal?: Dispatch<SetStateAction<boolean>>;
 }
 
@@ -102,10 +107,28 @@ const ColumnSelectPopover = ({
   onClose,
   setDatasetModal,
   setLabel,
+  canSubstituteColumn,
+  multi,
+  formDataName,
 }: ColumnSelectPopoverProps) => {
   const datasourceType = useSelector<ExplorePageState, string | undefined>(
     state => state.explore.datasource.type,
   );
+  const { addColumns, deleteColumns, mockColumnInfo } = useMockColumn(
+    editedColumn
+      ? {
+          type: 'column',
+          column_name: editedColumn.column_name,
+          formDataName: formDataName || '',
+        }
+      : undefined,
+  );
+
+  const [mockData, setMockData] = useState({
+    isMock: Boolean(mockColumnInfo),
+    isMultiple: Boolean(mockColumnInfo?.isMultiple),
+  });
+
   const [initialLabel] = useState(label);
   const [initialAdhocColumn, initialCalculatedColumn, initialSimpleColumn] =
     getInitialColumnValues(editedColumn);
@@ -119,6 +142,9 @@ const ColumnSelectPopover = ({
   const [selectedSimpleColumn, setSelectedSimpleColumn] = useState<
     ColumnMeta | undefined
   >(initialSimpleColumn);
+  const [selectedSubstituteColumn, setSelectedSubstituteColumn] = useState<
+    ColumnMeta | undefined
+  >(undefined);
   const [selectedTab, setSelectedTab] = useState<string | null>(null);
 
   const [resizeButton, width, height] = useResizeButton(
@@ -182,6 +208,15 @@ const ColumnSelectPopover = ({
     },
     [setLabel, simpleColumns],
   );
+  const onSubstituteColumnChange = useCallback(
+    selectedColumnName => {
+      const selectedColumn = simpleColumns.find(
+        col => col.column_name === selectedColumnName,
+      );
+      setSelectedSubstituteColumn(selectedColumn);
+    },
+    [simpleColumns],
+  );
 
   const defaultActiveTabKey = initialAdhocColumn
     ? 'sqlExpression'
@@ -229,6 +264,24 @@ const ColumnSelectPopover = ({
     if (!selectedColumn) {
       return;
     }
+
+    if (editedColumn) {
+      if (!mockData.isMock) {
+        deleteColumns({
+          type: 'column',
+          column_name: editedColumn?.column_name,
+          formDataName: formDataName || '',
+        });
+      } else {
+        addColumns({
+          type: 'column',
+          column_name: editedColumn?.column_name,
+          isMultiple: mockData.isMultiple,
+          formDataName: formDataName || '',
+        });
+      }
+    }
+
     onChange(selectedColumn);
     onClose();
   }, [
@@ -238,6 +291,8 @@ const ColumnSelectPopover = ({
     onClose,
     selectedCalculatedColumn,
     selectedSimpleColumn,
+    mockData,
+    formDataName
   ]);
 
   const onResetStateAndClose = useCallback(() => {
@@ -254,6 +309,7 @@ const ColumnSelectPopover = ({
 
   const onTabChange = useCallback(
     tab => {
+      setMockData(prev => ({ ...prev, isMock: false }));
       getCurrentTab(tab);
       setSelectedTab(tab);
       // @ts-ignore
@@ -274,9 +330,20 @@ const ColumnSelectPopover = ({
     onClose();
   };
 
+  const mockDataChanged =
+    selectedTab === 'simple'
+      ? mockColumnInfo
+        ? !(
+            Boolean(mockColumnInfo) === mockData.isMock &&
+            mockColumnInfo?.isMultiple === mockData.isMultiple
+          )
+        : mockData.isMock
+      : false;
+
   const stateIsValid =
     adhocColumn || selectedCalculatedColumn || selectedSimpleColumn;
   const hasUnsavedChanges =
+    mockDataChanged ||
     initialLabel !== label ||
     selectedCalculatedColumn?.column_name !==
       initialCalculatedColumn?.column_name ||
@@ -285,6 +352,7 @@ const ColumnSelectPopover = ({
 
   const savedExpressionsLabel = t('Saved expressions');
   const simpleColumnsLabel = t('Column');
+  const simpleSubstituteColumnsLabel = t('Column to substitute');
 
   return (
     <Form layout="vertical" id="metrics-edit-popover">
@@ -398,25 +466,59 @@ const ColumnSelectPopover = ({
               }
             />
           ) : (
-            <FormItem label={simpleColumnsLabel}>
-              <Select
-                ariaLabel={simpleColumnsLabel}
-                value={selectedSimpleColumn?.column_name}
-                onChange={onSimpleColumnChange}
-                allowClear
-                autoFocus={!selectedSimpleColumn}
-                placeholder={t('%s column(s)', simpleColumns.length)}
-                options={simpleColumns.map(simpleColumn => ({
-                  value: simpleColumn.column_name,
-                  label: simpleColumn.verbose_name || simpleColumn.column_name,
-                  customLabel: (
-                    <StyledColumnOption column={simpleColumn} showType />
-                  ),
-                  key: simpleColumn.column_name,
-                }))}
-              />
-            </FormItem>
+            <>
+              <FormItem label={simpleColumnsLabel}>
+                <Select
+                  ariaLabel={simpleColumnsLabel}
+                  value={selectedSimpleColumn?.column_name}
+                  onChange={onSimpleColumnChange}
+                  allowClear
+                  autoFocus={!selectedSimpleColumn}
+                  placeholder={t('%s column(s)', simpleColumns.length)}
+                  options={simpleColumns.map(simpleColumn => ({
+                    value: simpleColumn.column_name,
+                    label:
+                      simpleColumn.verbose_name || simpleColumn.column_name,
+                    customLabel: (
+                      <StyledColumnOption column={simpleColumn} showType />
+                    ),
+                    key: simpleColumn.column_name,
+                  }))}
+                />
+              </FormItem>
+              {canSubstituteColumn && (
+                <FormItem label={simpleSubstituteColumnsLabel}>
+                  <Select
+                    ariaLabel={simpleSubstituteColumnsLabel}
+                    value={selectedSubstituteColumn?.column_name}
+                    onChange={onSubstituteColumnChange}
+                    allowClear
+                    placeholder={t('%s column(s)', simpleColumns.length)}
+                    options={simpleColumns.map(simpleColumn => ({
+                      value: simpleColumn.column_name,
+                      label:
+                        simpleColumn.verbose_name || simpleColumn.column_name,
+                      customLabel: (
+                        <StyledColumnOption column={simpleColumn} showType />
+                      ),
+                      key: simpleColumn.column_name,
+                    }))}
+                  />
+                </FormItem>
+              )}
+            </>
           )}
+          <MockColsEditor
+            canMultiple={multi}
+            isMock={mockData.isMock}
+            isMultiple={mockData.isMultiple}
+            onChange={(type, checked) =>
+              setMockData(prev => ({
+                ...prev,
+                [type === 'mock' ? 'isMock' : 'isMultiple']: checked,
+              }))
+            }
+          />
         </Tabs.TabPane>
 
         <Tabs.TabPane key="sqlExpression" tab={t('Custom SQL')}>

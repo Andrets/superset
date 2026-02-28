@@ -48,6 +48,11 @@ import DndColumnSelectControl, {
 import XAxisSortControl from './XAxisSortControl';
 import CurrencyControl from './CurrencyControl';
 import ColumnConfigControl from './ColumnConfigControl';
+import NumberFormatConfigControl from './NumberFormatConfigControl';
+import ColumnIndexConfigControl from './ColumnIndexConfigControl';
+import { CustomTextarea } from 'plugins/plugin-chart-echarts/src/BubbleCustom/components/TextArea/CustomTextarea';
+import MetricCollectionItem from './MetricCollectionItem';
+import ColsToDropControl from './ColsToDropControl';
 
 const controlMap = {
   AnnotationLayerControl,
@@ -57,6 +62,8 @@ const controlMap = {
   ColorPickerControl,
   ColorSchemeControl,
   ColumnConfigControl,
+  NumberFormatConfigControl,
+  ColumnIndexConfigControl,
   CurrencyControl,
   DatasourceControl,
   DateFilterControl,
@@ -80,6 +87,9 @@ const controlMap = {
   ConditionalFormattingControl,
   XAxisSortControl,
   ContourControl,
+  CustomTextarea,
+  MetricCollectionItem,
+  ColsToDropControl,
   ...sharedControlComponents,
 };
 export default controlMap;

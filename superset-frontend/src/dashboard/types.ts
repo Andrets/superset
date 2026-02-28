@@ -33,6 +33,11 @@ import { UrlParamEntries } from 'src/utils/urlUtils';
 
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import { ChartState } from '../explore/types';
+import { InitialState } from './features/selectors/types';
+import { OrdersStateType } from './reducers/ordersSlice';
+import { SelectionSetsState } from './reducers/selectionSetsSlice';
+import { CustomizeStateType } from './reducers/customizeSlice';
+import { FactsState } from './features/facts/types';
 
 export type { Dashboard } from 'src/types/Dashboard';
 
@@ -155,12 +160,17 @@ export type RootState = {
   charts: ChartsState;
   dashboardLayout: DashboardLayoutState;
   dashboardFilters: {};
+  selectors: InitialState;
   dashboardState: DashboardState;
   dashboardInfo: DashboardInfo;
   dataMask: DataMaskStateWithId;
   impressionId: string;
   nativeFilters: NativeFiltersState;
   user: UserWithPermissionsAndRoles;
+  orders: OrdersStateType;
+  selectionSets: SelectionSetsState;
+  customizeOptions: CustomizeStateType;
+  facts: FactsState;
 };
 
 /** State of dashboardLayout in redux */

@@ -17,17 +17,27 @@
  * under the License.
  */
 
-import { ReactNode } from 'react';
 import {
   DataMask,
   DataMaskStateWithId,
   Divider,
   Filter,
 } from '@superset-ui/core';
+import { ReactNode } from 'react';
 import { FilterBarOrientation } from 'src/dashboard/types';
+import { DataNode } from 'antd/es/tree';
+import {
+  PeriodOption,
+  SelectorOption,
+} from '../../../features/selectors/types';
+import { LastNOptionsType } from '../../../reducers/customizeSlice';
 
 interface CommonFiltersBarProps {
-  actions: ReactNode;
+  filterActions: ReactNode;
+  selectorActions: ReactNode;
+  customizeActions: ReactNode;
+  selectorsSetActions: ReactNode;
+  setSelectorsSetActionsWidth: (num: number) => void;
   canEdit: boolean;
   dataMaskSelected: DataMaskStateWithId;
   filterValues: (Filter | Divider)[];
@@ -40,10 +50,18 @@ interface CommonFiltersBarProps {
 
 interface VerticalBarConfig {
   filtersOpen: boolean;
+  selectorsOpen: boolean;
+  customizerOpen: boolean;
+  selectorsSetOpen: boolean;
   height: number | string;
   offset: number;
   toggleFiltersBar: any;
+  toggleSelectorsBar: any;
+  toggleCustomizerBar: any;
+  toggleSelectorsSetBar: (visible?: boolean | undefined) => void;
   width: number;
+  selectors: any;
+  updateSelected: () => void;
 }
 
 export interface FiltersBarProps {
@@ -59,3 +77,101 @@ export type HorizontalBarProps = CommonFiltersBarProps & {
 export type VerticalBarProps = Omit<FiltersBarProps, 'orientation'> &
   CommonFiltersBarProps &
   VerticalBarConfig;
+
+export type AvailableProductsType = {
+  [tag: string]: {
+    n: string;
+    c?: {
+      [childTag: string]: AvailableProductsType;
+    };
+  };
+};
+
+export type StartProduct = {
+  tag: string;
+  name: string;
+};
+
+export type ProductLevelMap = {
+  '#': string;
+  n: string;
+};
+
+export type AvailableMarketsType = {
+  MKT_LEVEL: number;
+  MKT_NAME: string;
+  MKT_PARENT_TAG: string;
+  MKT_TAG: string;
+};
+
+export type MarketHierarchyType = DataNode & {
+  children: Array<MarketHierarchyType>;
+};
+
+export type MarketType = AvailableMarketsType & {
+  value: string;
+  label: string;
+};
+
+export type ProductHierarchiesApiType = {
+  label: string;
+  key: string | number;
+  value: string | number;
+  items: string[];
+}[];
+
+export type StorageSelectorsData = {
+  user_id: number;
+  companies: {
+    company_id: number;
+    orders: {
+      order_id: number;
+      dashboards: {
+        dashboard_id: number;
+        product?: {
+          selectedValue: SelectorOption | SelectorOption[];
+          values: SelectorOption[];
+        };
+        productAll?: {
+          selectedValue: SelectorOption | SelectorOption[];
+          values: SelectorOption[];
+        };
+        market?: {
+          selectedValue: SelectorOption | SelectorOption[];
+          values: SelectorOption[];
+        };
+        marketAll?: {
+          selectedValue: SelectorOption | SelectorOption[];
+          values: SelectorOption[];
+        };
+        customizeOptions?: {
+          lastN: LastNOptionsType;
+        };
+        period?: {
+          selectedValue: SelectorOption;
+          values: SelectorOption[];
+        };
+        comparisonPeriod?: {
+          selectedValue: SelectorOption;
+          dictionary: { period: string; comparisons: PeriodOption[] }[];
+        };
+        facts?: {
+          datasourceId: string | number;
+          sliceId: string | number;
+          selectedSwapIds: {
+            id: number | string;
+            value: string;
+          }[];
+        }[];
+        factsGroupSwaps?: {
+          groupId: number;
+          selectedOptionId: number;
+        }[];
+        useGroupSwaps?: boolean;
+      }[];
+    }[];
+  }[];
+}[];
+
+export type StorageSelectorData =
+  StorageSelectorsData[0]['companies'][0]['orders'][0]['dashboards'][0];

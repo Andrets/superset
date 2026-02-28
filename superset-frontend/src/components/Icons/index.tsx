@@ -34,6 +34,7 @@ const IconFileNames = [
   'bolt',
   'bolt_small',
   'bolt_small_run',
+  'bookmark',
   'calendar',
   'cancel',
   'cancel_solid',
@@ -136,10 +137,12 @@ const IconFileNames = [
   'plus_solid',
   'queued',
   'refresh',
+  'rocket',
   'running',
   'save',
   'sql',
   'search',
+  'selector',
   'server',
   'share',
   'slack',
@@ -164,6 +167,8 @@ const IconFileNames = [
   'category',
   'undo',
   'redo',
+  'expand-all',
+  'collapse-all',
 ];
 
 const iconOverrides: Record<string, React.FC<IconType>> = {};

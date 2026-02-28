@@ -17,22 +17,34 @@
  * under the License.
  */
 import React from 'react';
-import { t } from '@superset-ui/core';
 import {
   ControlPanelsContainerProps,
   ControlSetItem,
   ControlSetRow,
   ControlSubSectionHeader,
+  CustomControlItem,
   DEFAULT_SORT_SERIES_DATA,
-  SORT_SERIES_CHOICES,
   sharedControls,
+  SORT_SERIES_CHOICES,
 } from '@superset-ui/chart-controls';
-import { DEFAULT_LEGEND_FORM_DATA, StackControlOptions } from './constants';
-import { DEFAULT_FORM_DATA } from './Timeseries/constants';
+import { t, validateInteger } from '@superset-ui/core';
+import {
+  DEFAULT_LEGEND_FORM_DATA,
+  DEFAULT_PADDING_FORM_DATA,
+  StackControlOptions,
+} from './constants';
 import { defaultXAxis } from './defaults';
+import { DEFAULT_FORM_DATA } from './Timeseries/constants';
 
-const { legendMargin, legendOrientation, legendType, showLegend } =
-  DEFAULT_LEGEND_FORM_DATA;
+const {
+  legendFontSize,
+  legendMargin,
+  legendOrientation,
+  legendType,
+  showLegend,
+} = DEFAULT_LEGEND_FORM_DATA;
+
+const { paddingRight } = DEFAULT_PADDING_FORM_DATA;
 
 const showLegendControl: ControlSetItem = {
   name: 'show_legend',
@@ -42,6 +54,60 @@ const showLegendControl: ControlSetItem = {
     renderTrigger: true,
     default: showLegend,
     description: t('Whether to display a legend for the chart'),
+  },
+};
+
+const showLegendButtonsControl: ControlSetItem = {
+  name: 'show_legend_buttons',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Show legend buttons'),
+    renderTrigger: true,
+    default: false,
+  },
+};
+
+const dropSelectorControl: ControlSetItem = {
+  name: 'drop_legend_selectors',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Drop legend selector'),
+    renderTrigger: true,
+    default: false,
+  },
+};
+
+const showYSplitLineControl: ControlSetItem = {
+  name: 'show_split_line_y',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Show split line Y'),
+    renderTrigger: true,
+    default: true,
+  },
+};
+
+const showXSplitLineControl: ControlSetItem = {
+  name: 'show_split_line_x',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Show split line X'),
+    renderTrigger: true,
+    default: false,
+  },
+};
+
+const legendFontSizeControl: ControlSetItem = {
+  name: 'legendFontSize',
+  config: {
+    type: 'TextControl',
+    label: t('Font size'),
+    renderTrigger: true,
+    isInt: true,
+    default: legendFontSize,
+    description: t("Legend's font size"),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      Boolean(controls?.show_legend?.value),
   },
 };
 
@@ -100,9 +166,48 @@ const legendOrientationControl: ControlSetItem = {
 export const legendSection: ControlSetRow[] = [
   [<ControlSubSectionHeader>{t('Legend')}</ControlSubSectionHeader>],
   [showLegendControl],
+  [showLegendButtonsControl],
+  [dropSelectorControl],
+  [showXSplitLineControl],
+  [showYSplitLineControl],
   [legendTypeControl],
   [legendOrientationControl],
   [legendMarginControl],
+];
+
+export const legendAdvancedSection: ControlSetRow[] = [
+  [<ControlSubSectionHeader>{t('Legend')}</ControlSubSectionHeader>],
+  [showLegendControl],
+  [legendFontSizeControl],
+  [showLegendButtonsControl],
+  [dropSelectorControl],
+  [showXSplitLineControl],
+  [showYSplitLineControl],
+  [legendTypeControl],
+  [legendOrientationControl],
+  [legendMarginControl],
+];
+
+export const customBubbleLegendSection: ControlSetRow[] = [
+  [<ControlSubSectionHeader>{t('Legend')}</ControlSubSectionHeader>],
+  [showLegendControl],
+];
+
+const paddingRightControl: ControlSetItem = {
+  name: 'paddingRight',
+  config: {
+    type: 'TextControl',
+    label: t('Padding right'),
+    renderTrigger: true,
+    isInt: true,
+    default: paddingRight,
+    description: t('Additional padding for chart.'),
+  },
+};
+
+export const paddingSection: ControlSetRow[] = [
+  [<ControlSubSectionHeader>{t('Padding')}</ControlSubSectionHeader>],
+  [paddingRightControl],
 ];
 
 export const showValueControl: ControlSetItem = {
@@ -113,6 +218,20 @@ export const showValueControl: ControlSetItem = {
     default: false,
     renderTrigger: true,
     description: t('Show series values on the chart'),
+  },
+};
+
+const valueFontSizeControl: ControlSetItem = {
+  name: 'valueFontSize',
+  config: {
+    type: 'TextControl',
+    label: t('Value font size'),
+    renderTrigger: true,
+    isInt: true,
+    default: DEFAULT_FORM_DATA.valueFontSize,
+    description: t('Font size for value labels'),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      Boolean(controls?.show_value?.value),
   },
 };
 
@@ -161,11 +280,83 @@ export const percentageThresholdControl: ControlSetItem = {
   },
 };
 
+export const labelPlacementControl: ControlSetItem = {
+  name: 'seriesLabelPlacement',
+  config: {
+    type: 'SelectControl',
+    label: t('Series label placement'),
+    choices: [
+      ['outside', t('Outside')],
+      ['inside', t('Inside')],
+      ['top', t('Top')],
+      ['left', t('Left')],
+      ['right', t('Right')],
+      ['bottom', t('Bottom')],
+      ['insideLeft', t('Inside Left')],
+      ['insideRight', t('Inside Right')],
+      ['insideTop', t('Inside Top')],
+      ['insideBottom', t('Inside Bottom')],
+      ['insideTopLeft', t('Inside Top Left')],
+      ['insideBottomLeft', t('Inside Bottom Left')],
+      ['insideTopRight', t('Inside Top Right')],
+      ['insideBottomRight', t('Inside Bottom Right')],
+      ['custom', t('Custom')],
+    ],
+    default: 'outside',
+    renderTrigger: true,
+    description: t('Series label placement on the chart'),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      Boolean(controls?.show_value?.value),
+  },
+};
+
+export const seriesLabelPlacementCustomLeftControl: ControlSetItem = {
+  name: 'seriesLabelPlacementCustomLeft',
+  config: {
+    type: 'TextControl',
+    isInt: true,
+    label: t('Series label custom width position'),
+    default: 0,
+    renderTrigger: true,
+    description: t('Series label placement custom'),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      Boolean(
+        controls?.seriesLabelPlacement?.value === 'custom' &&
+        !controls?.seriesLabelAutoIndent?.value,
+      ),
+  },
+};
+export const seriesLabelPlacementCustomTopControl: ControlSetItem = {
+  name: 'seriesLabelPlacementCustomTop',
+  config: {
+    type: 'TextControl',
+    isInt: true,
+    label: t('Series label custom height position'),
+    default: 0,
+    renderTrigger: true,
+    description: t('Series label placement custom'),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      Boolean(
+        controls?.seriesLabelPlacement?.value === 'custom'
+      ),
+  },
+};
+
+
+
+export const seriesLabelPlacementSection: ControlSetRow[] = [
+  [labelPlacementControl],
+  [seriesLabelPlacementCustomLeftControl],
+  [seriesLabelPlacementCustomTopControl],
+];
+
 export const showValueSection: ControlSetRow[] = [
   [showValueControl],
+  [valueFontSizeControl],
   [stackControl],
   [onlyTotalControl],
   [percentageThresholdControl],
+  ...seriesLabelPlacementSection,
 ];
 
 export const showValueSectionWithoutStack: ControlSetRow[] = [
@@ -290,9 +481,9 @@ export const xAxisBounds: ControlSetItem = {
     default: DEFAULT_FORM_DATA.xAxisBounds,
     description: t(
       'Bounds for numerical X axis. Not applicable for temporal or categorical axes. ' +
-        'When left empty, the bounds are dynamically defined based on the min/max of the data. ' +
-        "Note that this feature will only expand the axis range. It won't " +
-        "narrow the data's extent.",
+      'When left empty, the bounds are dynamically defined based on the min/max of the data. ' +
+      "Note that this feature will only expand the axis range. It won't " +
+      "narrow the data's extent.",
     ),
     visibility: ({ controls }: ControlPanelsContainerProps) =>
       Boolean(controls?.truncateXAxis?.value),
@@ -320,3 +511,295 @@ export const forceCategorical: ControlSetItem = {
     description: t('Make the x-axis categorical'),
   },
 };
+
+export const showHeaderMetrics: CustomControlItem = {
+  name: 'showHeaderMetrics',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Show metrics in subheader'),
+    renderTrigger: false,
+    default: false,
+    description: t('Allows you to show metrics in the chart subheader'),
+  },
+};
+export const hideHeader: CustomControlItem = {
+  name: 'hideHeader',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Hide chart header'),
+    renderTrigger: false,
+    default: false,
+    description: t('Allows you to hide the chart header on the dashboard page'),
+  },
+};
+
+export const showXAxisControl: ControlSetItem = {
+  name: 'show_x_axis',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Show X axis'),
+    default: true,
+    renderTrigger: true,
+    description: t('Show X axis'),
+  },
+};
+
+export const showYAxisControl: ControlSetItem = {
+  name: 'show_y_axis',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Show Y axis'),
+    default: true,
+    renderTrigger: true,
+    description: t('Show Y axis'),
+  },
+};
+
+const useXaxisNameTruncateControl: ControlSetItem = {
+  name: 'use_xaxis_name_truncate',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Use X axis name truncate'),
+    default: false,
+    renderTrigger: true,
+    description: t('Use X axis name truncate'),
+  },
+};
+
+const maxXaxisNameLengthControl: ControlSetItem = {
+  name: 'max_xaxis_name_length',
+  config: {
+    type: 'TextControl',
+    label: t('Max X axis name length'),
+    default: 50,
+    renderTrigger: true,
+    isInt: true,
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      Boolean(controls?.use_xaxis_name_truncate?.value),
+  },
+};
+
+const useYaxisNameTruncateControl: ControlSetItem = {
+  name: 'use_yaxis_name_truncate',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Use Y axis name truncate'),
+    default: false,
+    renderTrigger: true,
+    description: t('Use Y axis name truncate'),
+  },
+};
+
+const maxYaxisNameLengthControl: ControlSetItem = {
+  name: 'max_yaxis_name_length',
+  config: {
+    type: 'TextControl',
+    label: t('Max Y axis name length'),
+    default: 50,
+    renderTrigger: true,
+    isInt: true,
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      Boolean(controls?.use_yaxis_name_truncate?.value),
+  },
+};
+
+const yAxisMarginControl: ControlSetItem = {
+  name: 'y_axis_margin',
+  config: {
+    type: 'TextControl',
+    label: t('Y axis margin'),
+    default: 10,
+    renderTrigger: true,
+    isInt: true,
+  },
+};
+
+const xAxisMarginControl: ControlSetItem = {
+  name: 'x_axis_margin',
+  config: {
+    type: 'TextControl',
+    label: t('X axis margin'),
+    default: 10,
+    renderTrigger: true,
+    isInt: true,
+  },
+};
+
+const xAxisLabelFontSizeControl: ControlSetItem = {
+  name: 'xAxisLabelFontSize',
+  config: {
+    type: 'TextControl',
+    label: t('X axis label font size'),
+    default: 12,
+    renderTrigger: true,
+    isInt: true,
+  },
+};
+
+const yAxisLabelFontSizeControl: ControlSetItem = {
+  name: 'yAxisLabelFontSize',
+  config: {
+    type: 'TextControl',
+    label: t('Y axis label font size'),
+    default: 12,
+    renderTrigger: true,
+    isInt: true,
+  },
+};
+
+const useXaxisAutoScaleControl: ControlSetItem = {
+  name: 'xAxisAutoScale',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Use X axis auto scale'),
+    default: false,
+    renderTrigger: true,
+    description: t('Use X axis auto scale'),
+  },
+};
+
+const showAllXAxisValuesControl: ControlSetItem = {
+  name: 'showAllXAxisValues',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Show all X axis values'),
+    default: false,
+    renderTrigger: true,
+    description: t('Show all X axis values'),
+  },
+};
+
+const showAllYAxisValuesControl: ControlSetItem = {
+  name: 'showAllYAxisValues',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Show all Y axis values'),
+    default: false,
+    renderTrigger: true,
+    description: t('Show all Y axis values'),
+  },
+};
+
+const useXaxisAutoFormatterControl: ControlSetItem = {
+  name: 'useXaxisAutoFormatter',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Use X axis auto formatter'),
+    default: false,
+    renderTrigger: true,
+    description: t('Use X axis auto formatter'),
+  },
+};
+
+const useYaxisAutoFormatterControl: ControlSetItem = {
+  name: 'useYaxisAutoFormatter',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Use Y axis auto formatter'),
+    default: false,
+    renderTrigger: true,
+    description: t('Use Y axis auto formatter'),
+  },
+};
+
+const xAxisAutoFormatterLinesCountControl: ControlSetItem = {
+  name: 'xAxisAutoFormatterLinesCount',
+  config: {
+    type: 'TextControl',
+    label: t('X axis auto formatter lines count'),
+    default: 3,
+    renderTrigger: true,
+    isInt: true,
+    description: t('X axis auto formatter lines count'),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      Boolean(controls?.useXaxisAutoFormatter?.value),
+  },
+};
+
+const yAxisAutoFormatterLinesCountControl: ControlSetItem = {
+  name: 'yAxisAutoFormatterLinesCount',
+  config: {
+    type: 'TextControl',
+    label: t('Y axis auto formatter lines count'),
+    default: 3,
+    renderTrigger: true,
+    isInt: true,
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      Boolean(controls?.useYaxisAutoFormatter?.value),
+  },
+};
+
+export const xAxisTruncateSection: ControlSetRow[] = [
+  [<ControlSubSectionHeader>{t('X Axis Truncate')}</ControlSubSectionHeader>],
+  [useXaxisNameTruncateControl],
+  [maxXaxisNameLengthControl],
+  [xAxisMarginControl],
+  [xAxisLabelFontSizeControl],
+  [useXaxisAutoScaleControl],
+  [showAllXAxisValuesControl],
+  [useXaxisAutoFormatterControl],
+  [xAxisAutoFormatterLinesCountControl],
+];
+
+export const yAxisTruncateSection: ControlSetRow[] = [
+  [<ControlSubSectionHeader>{t('Y Axis Truncate')}</ControlSubSectionHeader>],
+  [useYaxisNameTruncateControl],
+  [maxYaxisNameLengthControl],
+  [yAxisMarginControl],
+  [yAxisLabelFontSizeControl],
+  [showAllYAxisValuesControl],
+  [useYaxisAutoFormatterControl],
+  [yAxisAutoFormatterLinesCountControl],
+];
+
+const addOthersInResultControl: ControlSetItem = {
+  name: 'addOthersInResult',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Add others in result'),
+    renderTrigger: true,
+    default: false,
+    description: t('Add others in result'),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      Boolean(controls.useFacts?.value),
+  },
+};
+const othersTypeControl: ControlSetItem = {
+  name: 'othersType',
+  config: {
+    type: 'SelectControl',
+    label: t('Others type'),
+    renderTrigger: true,
+    default: '_TP_TM',
+    description: t('Others type'),
+    visibility: ({ controls }) => Boolean(controls.addOthersInResult?.value),
+    choices: [
+      ['_TP', 'Total product'],
+      ['_TM', 'Total market'],
+      ['_TP_TM', 'Total product total market'],
+    ],
+  },
+};
+const othersTresholdLimitControl: ControlSetItem = {
+  name: 'othersTresholdLimit',
+  config: {
+    type: 'TextControl',
+    label: t('Others treshold limit'),
+    renderTrigger: true,
+    default: 0,
+    isInt: true,
+    // min: 0,
+    // max: 100,
+    // step: 1,
+    // validators: [validateInteger],
+    description: t('Others treshold limit'),
+    visibility: ({ controls }) => Boolean(controls.addOthersInResult?.value),
+  },
+};
+
+export const othersSection: ControlSetRow[] = [
+  [<ControlSubSectionHeader>{t('Others')}</ControlSubSectionHeader>],
+  [addOthersInResultControl],
+  [othersTypeControl],
+  [othersTresholdLimitControl],
+];

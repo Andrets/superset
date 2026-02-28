@@ -49,8 +49,6 @@ export type TableColumnConfig = {
   colorPositiveNegative?: boolean;
   truncateLongCells?: boolean;
   currencyFormat?: Currency;
-  isVerticalOrHorizontal?: boolean;
-  columnLength?: number;
 };
 
 export interface DataColumnMeta {
@@ -90,9 +88,12 @@ export type TableChartFormData = QueryFormData & {
   order_desc?: boolean;
   show_cell_bars?: boolean;
   table_timestamp_format?: string;
+  table_tooltip_value_format?: string;
   time_grain_sqla?: TimeGranularity;
   column_config?: Record<string, TableColumnConfig>;
   allow_rearrange_columns?: boolean;
+  pin_first_row?: boolean;
+  pin_first_col?: boolean;
 };
 
 export interface TableChartProps extends ChartProps {
@@ -102,6 +103,7 @@ export interface TableChartProps extends ChartProps {
   };
   rawFormData: TableChartFormData;
   queriesData: ChartDataResponseResult[];
+  selectedSelectors?: any;
 }
 
 export interface TableChartTransformedProps<D extends DataRecord = DataRecord> {
@@ -132,11 +134,14 @@ export interface TableChartTransformedProps<D extends DataRecord = DataRecord> {
   onChangeFilter?: ChartProps['hooks']['onAddFilter'];
   columnColorFormatters?: ColorFormatters;
   allowRearrangeColumns?: boolean;
+  pinFirstRow?: boolean;
+  pinFirstCol?: boolean;
   onContextMenu?: (
     clientX: number,
     clientY: number,
     filters?: ContextMenuFilters,
   ) => void;
+  tableTooltipFormatter?: (value: number) => string;
 }
 
 export default {};

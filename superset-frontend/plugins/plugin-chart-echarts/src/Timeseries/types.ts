@@ -57,6 +57,11 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   colorScheme?: string;
   contributionMode?: ContributionType;
   forecastEnabled: boolean;
+  // Исправлен размер холста (применяется к логике оболочки прокрутки)
+ // Для вертикальной ориентации: canvasWidth управляет горизонтальной прокруткой
+ // Для горизонтальной ориентации: canvasHeight управляет вертикальной прокруткой
+  canvasWidth?: number;
+  canvasHeight?: number;
   forecastPeriods: number;
   forecastInterval: number;
   forecastSeasonalityDaily: null;
@@ -91,12 +96,16 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   showExtraControls: boolean;
   percentageThreshold: number;
   orientation?: OrientationType;
+  minBarPercent?: number;
+  columnFormatting?: Record<string, any>;
+  valueFontSize?: number;
 } & LegendFormData &
   TitleFormData;
 
 export interface EchartsTimeseriesChartProps
   extends BaseChartProps<EchartsTimeseriesFormData> {
   formData: EchartsTimeseriesFormData;
+  selectedSelectors: { selectedMarkets: string[]; selectedProducts: string[] };
 }
 
 export type TimeseriesChartTransformedProps =

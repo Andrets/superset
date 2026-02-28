@@ -90,8 +90,29 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
   onHide,
   show,
 }) => {
+  const [applyJson, setApplyJson] = useState(
+    datasource.kind === 'json' || datasource.sql?.startsWith('json:'),
+  );
+
+  const defJson = datasource.sql
+    ? datasource.sql?.startsWith('json:')
+      ? datasource.sql.slice(5)
+      : datasource.sql
+    : `
+        {
+        "_comment":"Заполните ключи Rows, Columns, Facts и DataViz значениями через запятую",
+        "Rows": ["One"],
+        "Columns": ["Two", "Three"], 
+        "Facts": ["fact one","fact two"],
+        "Data_viz":["postview_column"]
+    }`;
+
   const [currentDatasource, setCurrentDatasource] = useState({
     ...datasource,
+    sql: defJson,
+    json: defJson,
+    json_name: datasource.table_name || '',
+    kind: datasource.kind || (applyJson ? 'json' : undefined),
     metrics: datasource?.metrics?.map((metric: Metric) => ({
       ...metric,
       currency: JSON.parse(metric.currency || 'null'),
@@ -124,7 +145,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
       jsonPayload: {
         table_name: currentDatasource.table_name,
         database_id: currentDatasource.database?.id,
-        sql: currentDatasource.sql,
+        sql: applyJson ? currentDatasource.json : currentDatasource.sql,
         filter_select_enabled: currentDatasource.filter_select_enabled,
         fetch_values_predicate: currentDatasource.fetch_values_predicate,
         schema,
@@ -341,6 +362,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
         onChange={onDatasourceChange}
         setIsEditing={setIsEditing}
         currencies={currencies}
+        applyJson={setApplyJson}
       />
       {contextHolder}
     </StyledDatasourceModal>

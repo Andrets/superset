@@ -87,6 +87,7 @@ export type EchartsMixedTimeseriesFormData = QueryFormData & {
   yAxisIndexB?: number;
   groupby: QueryFormColumn[];
   groupbyB: QueryFormColumn[];
+  valueFontSize?: number;
 } & LegendFormData &
   TitleFormData;
 
@@ -134,6 +135,7 @@ export const DEFAULT_FORM_DATA: EchartsMixedTimeseriesFormData = {
   richTooltip: TIMESERIES_DEFAULTS.richTooltip,
   xAxisLabelRotation: TIMESERIES_DEFAULTS.xAxisLabelRotation,
   ...DEFAULT_TITLE_FORM_DATA,
+  valueFontSize: TIMESERIES_DEFAULTS.valueFontSize,
 };
 
 export interface EchartsMixedTimeseriesProps

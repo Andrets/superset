@@ -28,9 +28,7 @@ import EditableTitle from 'src/components/EditableTitle';
 import { setEditMode } from 'src/dashboard/actions/dashboardState';
 import DashboardComponent from 'src/dashboard/containers/DashboardComponent';
 import AnchorLink from 'src/dashboard/components/AnchorLink';
-import DragDroppable, {
-  Droppable,
-} from 'src/dashboard/components/dnd/DragDroppable';
+import DragDroppable, { Droppable, } from 'src/dashboard/components/dnd/DragDroppable';
 import { componentShape } from 'src/dashboard/util/propShapes';
 import { TAB_TYPE } from 'src/dashboard/util/componentTypes';
 
@@ -50,6 +48,7 @@ const propTypes = {
   onHoverTab: PropTypes.func,
   editMode: PropTypes.bool.isRequired,
   canEdit: PropTypes.bool.isRequired,
+  canShare: PropTypes.bool,
 
   // grid related
   availableColumnCount: PropTypes.number,
@@ -302,6 +301,7 @@ class Tab extends React.PureComponent {
                 id={component.id}
                 dashboardId={this.props.dashboardId}
                 placement={index >= 5 ? 'left' : 'right'}
+                showShortLinkButton={this.props.canShare || false}
               />
             )}
 
@@ -326,6 +326,7 @@ Tab.defaultProps = defaultProps;
 function mapStateToProps(state) {
   return {
     canEdit: state.dashboardInfo.dash_edit_perm,
+    canShare: state.dashboardInfo.dash_share_perm,
   };
 }
 

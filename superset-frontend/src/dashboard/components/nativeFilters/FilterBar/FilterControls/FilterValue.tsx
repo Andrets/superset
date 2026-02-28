@@ -101,6 +101,13 @@ const FilterValue: React.FC<FilterControlProps> = ({
   const metadata = getChartMetadataRegistry().get(filterType);
   const dependencies = useFilterDependencies(id, dataMaskSelected);
   const shouldRefresh = useShouldFilterRefresh();
+
+  // добавил rls restriction для фильтров, нужно будет доработать его в будущем (привязать к лоадеру)
+  const {
+    orders: { loaded: isOrderLoaded, selectedValue: selectedOrder },
+    companies: { selectedValue: selectedCompany },
+  } = useSelector((state: RootState) => state.orders);
+
   const [state, setState] = useState<ChartDataResponseResult[]>([]);
   const dashboardId = useSelector<RootState, number>(
     state => state.dashboardInfo.id,
@@ -143,15 +150,26 @@ const FilterValue: React.FC<FilterControlProps> = ({
     if (!inViewFirstTime) {
       return;
     }
-    const newFormData = getFormData({
-      ...filter,
-      datasetId,
-      dependencies,
-      groupby,
-      adhoc_filters,
-      time_range,
-      dashboardId,
-    });
+
+    // в зависимости от флага в настройках фильтра, добавляем rls restriction
+    const rlsRestriction = filter.controlValues?.useRlsRestriction
+      ? selectedOrder
+        ? { column: 'order_id', value: selectedOrder.value }
+        : {}
+      : undefined;
+
+    const newFormData = {
+      ...getFormData({
+        ...filter,
+        datasetId,
+        dependencies,
+        groupby,
+        adhoc_filters,
+        time_range,
+        dashboardId,
+      }),
+      rlsRestrictions: rlsRestriction,
+    };
     const filterOwnState = filter.dataMask?.ownState || {};
     // TODO: We should try to improve our useEffect hooks to depend more on
     // granular information instead of big objects that require deep comparison.

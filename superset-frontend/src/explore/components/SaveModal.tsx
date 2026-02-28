@@ -278,7 +278,10 @@ class SaveModal extends React.Component<SaveModalProps, SaveModalState> {
       }
 
       const searchParams = this.handleRedirect(window.location.search, value);
-      this.props.history.replace(`/explore/?${searchParams.toString()}`);
+      //korus  удалить условие если будут ошибки
+      if (!searchParams.toString().includes('save_action=overwrite')) {
+        this.props.history.replace(`/explore/?${searchParams.toString()}`);
+      }
 
       this.setState({ isLoading: false });
       this.onHide();

@@ -33,10 +33,12 @@ import { DatasourcePanelDndItem } from 'src/explore/components/DatasourcePanel/t
 import { DndItemType } from 'src/explore/components/DndItemType';
 import ColumnSelectPopoverTrigger from './ColumnSelectPopoverTrigger';
 import { DndControlProps } from './types';
+import { useMockColumn } from './hooks/useMockColumn';
 
 export type DndColumnSelectProps = DndControlProps<QueryFormColumn> & {
   options: ColumnMeta[];
   isTemporal?: boolean;
+  canSubstituteColumn?: boolean;
 };
 
 function DndColumnSelect(props: DndColumnSelectProps) {
@@ -46,13 +48,14 @@ function DndColumnSelect(props: DndColumnSelectProps) {
     multi = true,
     onChange,
     canDelete = true,
+    canSubstituteColumn = false,
     ghostButtonText,
     name,
     label,
     isTemporal,
   } = props;
   const [newColumnPopoverVisible, setNewColumnPopoverVisible] = useState(false);
-
+  const { deleteColumns } = useMockColumn();
   const optionSelector = useMemo(() => {
     const optionsMap = Object.fromEntries(
       options.map(option => [option.column_name, option]),
@@ -86,10 +89,16 @@ function DndColumnSelect(props: DndColumnSelectProps) {
 
   const onClickClose = useCallback(
     (index: number) => {
+      deleteColumns({
+        type: 'column',
+        column_name: optionSelector.values[index]?.column_name || '',
+        formDataName: props.name || '',
+      });
+
       optionSelector.del(index);
       onChange(optionSelector.getValues());
     },
-    [onChange, optionSelector],
+    [onChange, optionSelector, deleteColumns, props.name],
   );
 
   const onShiftOptions = useCallback(
@@ -121,6 +130,8 @@ function DndColumnSelect(props: DndColumnSelectProps) {
             }}
             editedColumn={column}
             isTemporal={isTemporal}
+            multi={multi}
+            formDataName={props.name}
           >
             <OptionWrapper
               key={idx}
@@ -131,6 +142,7 @@ function DndColumnSelect(props: DndColumnSelectProps) {
               canDelete={canDelete}
               column={column}
               datasourceWarningMessage={datasourceWarningMessage}
+              formDataName={props.name}
               withCaret
             />
           </ColumnSelectPopoverTrigger>
@@ -204,6 +216,9 @@ function DndColumnSelect(props: DndColumnSelectProps) {
         closePopover={closePopover}
         visible={newColumnPopoverVisible}
         isTemporal={isTemporal}
+        canSubstituteColumn={canSubstituteColumn}
+        multi={multi}
+        formDataName={props.name}
       >
         <div />
       </ColumnSelectPopoverTrigger>

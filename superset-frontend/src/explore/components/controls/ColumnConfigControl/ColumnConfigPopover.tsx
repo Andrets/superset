@@ -31,7 +31,7 @@ import {
   ControlFormItemDefaultSpec,
   isTabLayoutItem,
 } from './types';
-import ControlForm, { ControlFormItem, ControlFormRow } from './ControlForm';
+import ControlForm, { ControlFormRow, ControlFormItem } from './ControlForm';
 
 export type ColumnConfigPopoverProps = {
   column: ColumnConfigInfo;

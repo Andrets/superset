@@ -40,6 +40,8 @@ import {
   TimeseriesChartDataResponseResult,
   TimeseriesDataRecord,
   ValueFormatter,
+  getXAxisCategoryFormatter,
+  applyCustomSettings,
 } from '@superset-ui/core';
 import { getOriginalSeries } from '@superset-ui/chart-controls';
 import { EChartsCoreOption, SeriesOption } from 'echarts';
@@ -108,6 +110,135 @@ const getFormatter = (
     getCustomFormatter(customFormatters, metrics, formatterKey) ??
     defaultFormatter
   );
+};
+
+const SHIFT_INFO_COLUMN_NAME = 'shift_info';
+
+const addSeriesShift = (formData, series, formatter) => {
+  // return series.map((series, index) => {
+  //   if (
+  //     (formData.seriesLabelAutoIndentB || formData.seriesLabelAutoIndent) &&
+  //     series.type === 'scatter'
+  //   ) {
+  //     return {
+  //       ...series,
+  //       type: 'custom',
+  //       renderItem: function (params: any, api: any) {
+  //         const xValue = api.value(0);
+  //         if (xValue === 0) return null;
+  //         const yValue = api.value(1);
+  //         console.log(api.style());
+
+  //         const formattedYValue = formatter(yValue);
+
+  //         const yValueLengthInPixels = formattedYValue.toString().length * 7.5;
+  //         const coords = api.coord([xValue, api.value(index)]);
+  //         const previousCoords = api.coord([xValue - 1, api.value(index)]);
+
+  //         const xCoordsDiff = coords[0] - previousCoords[0];
+  //         const x = coords[0] - xCoordsDiff / 2;
+  //         const y = coords[1];
+
+  //         return {
+  //           type: 'rect',
+  //           shape: {
+  //             x: x - yValueLengthInPixels / 2,
+  //             y: y,
+  //             width: 0,
+  //             height: 0,
+  //           },
+  //           transition: ['x', 'y'],
+  //           style: { ...api.style(), textFill: 'rgba(0,0,0,1)' },
+  //           //   {
+  //           //     "fill": "rgba(0,0,0,1)",
+  //           //     "textPosition": [
+  //           //         "-50%",
+  //           //         "-50%"
+  //           //     ],
+  //           //     "textOffset": [
+  //           //         0,
+  //           //         0
+  //           //     ],
+  //           //     "textDistance": 5,
+  //           //     "fontStyle": "normal",
+  //           //     "fontWeight": "normal",
+  //           //     "fontSize": 11,
+  //           //     "fontFamily": "sans-serif",
+  //           //     "textBackgroundColor": "rgba(224,224,224,0.7)",
+  //           //     "textPadding": [
+  //           //         4,
+  //           //         4
+  //           //     ],
+  //           //     "textBorderRadius": 4,
+  //           //     "textFill": "rgba(0,0,0,1)",
+  //           //     "text": "10.78",
+  //           //     "legacy": true
+  //           // }
+  //         };
+  //       },
+  //     };
+  //   }
+
+  //   return series;
+  // });
+
+  if (formData.seriesLabelAutoIndentB || formData.seriesLabelAutoIndent) {
+    const scatterSeries = series.find(s => s.type === 'scatter');
+    const data = scatterSeries?.data;
+    const scatterIndex = series.indexOf(scatterSeries);
+    series.push({
+      type: 'custom',
+      name: SHIFT_INFO_COLUMN_NAME,
+      id: SHIFT_INFO_COLUMN_NAME,
+      // eslint-disable-next-line object-shorthand
+      renderItem: function (params: any, api: any) {
+        const xValue = api.value(0);
+        if (xValue === 0) return null;
+        const yValue = api.value(1);
+        const formattedYValue = formatter(yValue);
+
+        const coords = api.coord([xValue, api.value(scatterIndex)]);
+        const previousCoords = api.coord([xValue - 1, api.value(scatterIndex)]);
+
+        const xCoordsDiff = coords[0] - previousCoords[0];
+        const x = coords[0] - xCoordsDiff / 2;
+        const y = coords[1];
+
+        // console.log(coords, previousCoords, api.value(scatterIndex), xValue);
+
+        return {
+          type: 'text',
+          transition: ['x', 'y'],
+          x,
+          y,
+          z2: 1000,
+          z: 1000,
+          style: {
+            // ...api.style(),
+            fill: 'rgba(0,0,0,1)',
+            textPosition: ['-50%', '-50%'],
+            textOffset: [0, 0],
+            textDistance: 5,
+            fontStyle: 'normal',
+            fontWeight: 'normal',
+            textAlign: 'center',
+            textVerticalAlign: 'center',
+            fontSize: 11,
+            fontFamily: 'sans-serif',
+            textBackgroundColor: 'rgba(224,224,224,0.7)',
+            textPadding: [4, 4],
+            textBorderRadius: 4,
+            textFill: 'rgba(0,0,0,1)',
+            legacy: true,
+            text: formattedYValue,
+          },
+        };
+      },
+      data,
+    });
+  }
+
+  return series;
 };
 
 export default function transformProps(
@@ -201,7 +332,17 @@ export default function transformProps(
     percentageThreshold,
     metrics = [],
     metricsB = [],
+    valueFontSize,
   }: EchartsMixedTimeseriesFormData = { ...DEFAULT_FORM_DATA, ...formData };
+
+  const { chartLevel } = formData.customizeOptions?.lastNOptions || {
+    chartLevel: undefined,
+  };
+
+  const substituteColumn =
+    typeof formData.xAxisSubstitute === 'string'
+      ? formData.xAxisSubstitute
+      : undefined;
 
   const refs: Refs = {};
   const colorScale = CategoricalColorNamespace.getScale(colorScheme as string);
@@ -219,12 +360,12 @@ export default function transformProps(
   const rebasedDataA = rebaseForecastDatum(data1, verboseMap);
   const [rawSeriesA] = extractSeries(rebasedDataA, {
     fillNeighborValue: stack ? 0 : undefined,
-    xAxis: xAxisLabel,
+    xAxis: substituteColumn ? substituteColumn : xAxisLabel,
   });
   const rebasedDataB = rebaseForecastDatum(data2, verboseMap);
   const [rawSeriesB] = extractSeries(rebasedDataB, {
     fillNeighborValue: stackB ? 0 : undefined,
-    xAxis: xAxisLabel,
+    xAxis: substituteColumn ? substituteColumn : xAxisLabel,
   });
 
   const dataTypes = getColtypesMapping(queriesData[0]);
@@ -404,6 +545,7 @@ export default function transformProps(
         showValueIndexes: showValueIndexesA,
         totalStackedValues,
         thresholdValues,
+        valueFontSize,
       },
     );
     if (transformedSeries) series.push(transformedSeries);
@@ -453,6 +595,7 @@ export default function transformProps(
         showValueIndexes: showValueIndexesB,
         totalStackedValues: totalStackedValuesB,
         thresholdValues: thresholdValuesB,
+        valueFontSize,
       },
     );
     if (transformedSeries) series.push(transformedSeries);
@@ -469,11 +612,11 @@ export default function transformProps(
   const tooltipFormatter =
     xAxisDataType === GenericDataType.Temporal
       ? getTooltipTimeFormatter(tooltipTimeFormat)
-      : String;
+      : getXAxisCategoryFormatter(true, chartLevel);
   const xAxisFormatter =
     xAxisDataType === GenericDataType.Temporal
       ? getXAxisFormatter(xAxisTimeFormat)
-      : String;
+      : getXAxisCategoryFormatter(true, chartLevel);
 
   const addYAxisTitleOffset = !!(yAxisTitle || yAxisTitleSecondary);
   const addXAxisTitleOffset = !!xAxisTitle;
@@ -493,6 +636,10 @@ export default function transformProps(
   const { setDataMask = () => {}, onContextMenu } = hooks;
   const alignTicks = yAxisIndex !== yAxisIndexB;
 
+  const xAxisData = substituteColumn
+    ? series[0]?.data?.map(r => r[0])
+    : undefined;
+
   const echartOptions: EChartsCoreOption = {
     useUTC: true,
     grid: {
@@ -501,6 +648,7 @@ export default function transformProps(
     },
     xAxis: {
       type: xAxisType,
+      data: xAxisData,
       name: xAxisTitle,
       nameGap: convertInteger(xAxisTitleMargin),
       nameLocation: 'middle',
@@ -583,47 +731,55 @@ export default function transformProps(
           forecastValue.sort((a, b) => b.data[1] - a.data[1]);
         }
 
-        const rows: Array<string> = [`${tooltipFormatter(xValue)}`];
+        const rows: Array<string> = [
+          `${
+            substituteColumn
+              ? tooltipFormatter(xAxisData?.[+xValue])
+              : tooltipFormatter(xValue)
+          }`,
+        ];
         const forecastValues =
           extractForecastValuesFromTooltipParams(forecastValue);
 
-        Object.keys(forecastValues).forEach(key => {
-          const value = forecastValues[key];
-          // if there are no dimensions, key is a verbose name of a metric,
-          // otherwise it is a comma separated string where the first part is metric name
-          let formatterKey;
-          if (primarySeries.has(key)) {
-            formatterKey =
-              groupby.length === 0 ? inverted[key] : labelMap[key]?.[0];
-          } else {
-            formatterKey =
-              groupbyB.length === 0 ? inverted[key] : labelMapB[key]?.[0];
-          }
-          const tooltipFormatter = getFormatter(
-            customFormatters,
-            formatter,
-            metrics,
-            formatterKey,
-            !!contributionMode,
-          );
-          const tooltipFormatterSecondary = getFormatter(
-            customFormattersSecondary,
-            formatterSecondary,
-            metricsB,
-            formatterKey,
-            !!contributionMode,
-          );
-          const content = formatForecastTooltipSeries({
-            ...value,
-            seriesName: key,
-            formatter: primarySeries.has(key)
-              ? tooltipFormatter
-              : tooltipFormatterSecondary,
+        Object.keys(forecastValues)
+          .filter(key => key !== SHIFT_INFO_COLUMN_NAME)
+          .forEach(key => {
+            const value = forecastValues[key];
+            // if there are no dimensions, key is a verbose name of a metric,
+            // otherwise it is a comma separated string where the first part is metric name
+            let formatterKey;
+            if (primarySeries.has(key)) {
+              formatterKey =
+                groupby.length === 0 ? inverted[key] : labelMap[key]?.[0];
+            } else {
+              formatterKey =
+                groupbyB.length === 0 ? inverted[key] : labelMapB[key]?.[0];
+            }
+            const tooltipFormatter = getFormatter(
+              customFormatters,
+              formatter,
+              metrics,
+              formatterKey,
+              !!contributionMode,
+            );
+            const tooltipFormatterSecondary = getFormatter(
+              customFormattersSecondary,
+              formatterSecondary,
+              metricsB,
+              formatterKey,
+              !!contributionMode,
+            );
+            const content = formatForecastTooltipSeries({
+              ...value,
+              seriesName: getXAxisCategoryFormatter(true, chartLevel)(key),
+              formatter: primarySeries.has(key)
+                ? tooltipFormatter
+                : tooltipFormatterSecondary,
+            });
+            const contentStyle =
+              key === focusedSeries ? 'font-weight: 700' : 'opacity: 0.7';
+            rows.push(`<span style="${contentStyle}">${content}</span>`);
           });
-          const contentStyle =
-            key === focusedSeries ? 'font-weight: 700' : 'opacity: 0.7';
-          rows.push(`<span style="${contentStyle}">${content}</span>`);
-        });
         return rows.join('<br />');
       },
     },
@@ -635,6 +791,7 @@ export default function transformProps(
         theme,
         zoomable,
       ),
+      formatter: v => getXAxisCategoryFormatter(true, chartLevel)(v),
       // @ts-ignore
       data: rawSeriesA
         .concat(rawSeriesB)
@@ -646,7 +803,32 @@ export default function transformProps(
         .map(entry => entry.name || '')
         .concat(extractAnnotationLabels(annotationLayers, annotationData)),
     },
-    series: dedupSeries(series),
+    series: addSeriesShift(
+      formData,
+      substituteColumn
+        ? dedupSeries(series)
+            .filter(s => s.name !== substituteColumn)
+            .map(s => ({
+              ...s,
+              data: s.data.map((r, i) => [i, r[1]]),
+            }))
+        : dedupSeries(series),
+      formData.seriesLabelAutoIndentB
+        ? getYAxisFormatter(
+            metricsB,
+            !!contributionMode,
+            customFormattersSecondary,
+            formatterSecondary,
+            yAxisFormatSecondary,
+          )
+        : getYAxisFormatter(
+            metrics,
+            !!contributionMode,
+            customFormatters,
+            formatter,
+            yAxisFormat,
+          ),
+    ),
     toolbox: {
       show: zoomable,
       top: TIMESERIES_CONSTANTS.toolboxTop,
@@ -681,7 +863,7 @@ export default function transformProps(
     formData,
     width,
     height,
-    echartOptions,
+    echartOptions: applyCustomSettings(echartOptions, formData, chartProps),
     setDataMask,
     emitCrossFilters,
     labelMap,

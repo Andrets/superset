@@ -120,5 +120,3 @@ export function ControlFormItem({
     </div>
   );
 }
-
-export default ControlFormItem;

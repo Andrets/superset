@@ -47,6 +47,9 @@ import { DataTablesPane } from '../DataTablesPane';
 import { ChartPills } from '../ChartPills';
 import { ExploreAlert } from '../ExploreAlert';
 import useResizeDetectorByObserver from './useResizeDetectorByObserver';
+import { selectorType } from 'src/dashboard/components/nativeFilters/constants';
+import { useSelector } from 'react-redux';
+import { Checkbox } from 'antd';
 
 const propTypes = {
   actions: PropTypes.object.isRequired,
@@ -159,6 +162,108 @@ const ExploreChartPanel = ({
   );
 
   const [showDatasetModal, setShowDatasetModal] = useState(false);
+  // add check_selectors
+  const [selectorsData, setSelectorsData] = useState(null);
+  const [useSelectorData, setUseSelectorData] = useState(true);
+
+  const {
+    orders: { loaded: isOrderLoaded, selectedValue: selectedOrder },
+  } = useSelector(state => state.orders);
+
+  const getSelectorsData = async () => {
+    if (!isOrderLoaded) {
+      return;
+    }
+
+  const rlsRestriction = selectedOrder
+      ? { column: 'order_id', value: selectedOrder.value }
+      : {};
+
+    let result = {
+      selectedProducts: [],
+      selectedMarket: [],
+      selectedPeriod: { value: 'last_month', type: 'Predefined' },
+      selectedComparisonPeriod: { value: 'No selector', type: 'Predefined' },
+      selected100Markets: ['No selector'],
+      selected100Products: ['No selector'],
+      basicSelected100Products: ['No selector'],
+      basicSelectedProducts: ['No selector'],
+      rlsRestrictions:rlsRestriction,
+    };
+
+    try {
+      const selectorsResponse = await SupersetClient.post({
+        endpoint: '/api/v1/chart/check_selectors',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          selectors: ['Product', 'Market', 'Period', "100_Market", "100_Product", 'Comparison_period'],
+          rls_restriction: rlsRestriction,
+        }),
+      })
+        .then(res => res.json.selectors)
+        .catch(error => {
+          console.error('Error fetching selectors:', error);
+        });
+      if (Array.isArray(selectorsResponse)) {
+        const products = selectorsResponse.find(
+          el => el.type_selector === selectorType.product,
+        );
+        const markets = selectorsResponse.find(
+          el => el.type_selector === selectorType.market,
+        );
+        const products100 = selectorsResponse.find(
+          el => el.type_selector === selectorType.productAll,
+        );
+        const markets100 = selectorsResponse.find(
+          el => el.type_selector === selectorType.marketAll,
+        );
+        const periods = selectorsResponse.find(
+          el => el.type_selector === selectorType.period,
+        );
+        const comparisonPeriod = selectorsResponse.find(
+          el => el.type_selector === selectorType.comparisonPeriod,
+        );
+        if (products && Array.isArray(products.selected_products)) {
+          result.selectedProducts = products.selected_products.map(
+            el => el.prod_tag,
+          );
+        }
+        if (markets && Array.isArray(markets.selected_markets)) {
+          result.selectedMarket = markets.selected_markets.map(
+            el => el.MKT_TAG,
+          );
+        }
+        if (periods) {
+          result.selectedPeriod = {
+            value: periods.selected_period || 'last_month',
+            type: 'Predefined',
+          };
+        }
+        if (products100 && Array.isArray(products100.selected_products_100)) {
+          result.selected100Products = products100.selected_products_100.map(
+            el => el.prod_tag,
+          );
+        }
+        if (markets100 && Array.isArray(markets100.selected_markets_100)) {
+          result.selected100Markets = markets100.selected_markets_100.map(
+            el => el.MKT_TAG,
+          );
+        }
+        if (comparisonPeriod) {
+          result.selectedComparisonPeriod = {
+            value: periods.selected_comparison_period || 'analogous_period_last_year',
+            type: 'Predefined',
+          };
+        }
+      }
+    } catch (error) {}
+    setSelectorsData(result);
+  };
+
+  useEffect(() => {
+    isOrderLoaded && getSelectorsData();
+  }, [isOrderLoaded]);
+  // add check_selectors
 
   const metaDataRegistry = getChartMetadataRegistry();
   const { useLegacyApi } = metaDataRegistry.get(vizType) ?? {};
@@ -246,7 +351,7 @@ const ExploreChartPanel = ({
         `}
         ref={chartPanelRef}
       >
-        {chartPanelWidth && chartPanelHeight && (
+        {selectorsData && chartPanelWidth && chartPanelHeight && (
           <ChartContainer
             width={Math.floor(chartPanelWidth)}
             height={chartPanelHeight}
@@ -260,7 +365,9 @@ const ExploreChartPanel = ({
             force={force}
             datasource={datasource}
             errorMessage={errorMessage}
-            formData={formData}
+            formData={
+              useSelectorData ? { ...formData, ...selectorsData } : formData
+            }
             latestQueryFormData={chart.latestQueryFormData}
             onQuery={onQuery}
             queriesResponse={chart.queriesResponse}
@@ -296,6 +403,7 @@ const ExploreChartPanel = ({
       timeout,
       triggerRender,
       vizType,
+      selectorsData,
     ],
   );
 
@@ -430,6 +538,22 @@ const ExploreChartPanel = ({
       className="panel panel-default chart-container"
       showSplite={showSplite}
     >
+      <span
+        style={{
+          position: 'absolute',
+          top: 10,
+          left: 10,
+          width: 140,
+          height: 25,
+        }}
+        onClick={() => setUseSelectorData(!useSelectorData)}
+      >
+        <Checkbox
+          checked={useSelectorData}
+          onChange={() => setUseSelectorData(!useSelectorData)}
+        />{' '}
+        {t('Use selectors')}
+      </span>
       <Split
         sizes={splitSizes}
         minSize={MIN_SIZES}

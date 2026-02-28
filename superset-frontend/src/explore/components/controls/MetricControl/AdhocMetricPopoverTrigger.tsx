@@ -45,6 +45,8 @@ export type AdhocMetricPopoverTriggerProps = {
   togglePopover?: (visible: boolean) => void;
   closePopover?: () => void;
   isNew?: boolean;
+  multi?: boolean;
+  formDataName?: string;
 };
 
 export type AdhocMetricPopoverTriggerState = {
@@ -225,6 +227,8 @@ class AdhocMetricPopoverTrigger extends React.PureComponent<
           getCurrentTab={this.getCurrentTab}
           getCurrentLabel={this.getCurrentLabel}
           isNewMetric={this.props.isNew}
+          multi={this.props.multi}
+          formDataName={this.props.formDataName}
           isLabelModified={
             this.state.labelModified &&
             adhocMetricLabel !== this.state.title.label

@@ -17,7 +17,7 @@
  * under the License.
  */
 import React from 'react';
-import { t } from '@superset-ui/core';
+
 import {
   ControlPanelConfig,
   ControlPanelsContainerProps,
@@ -27,22 +27,29 @@ import {
   sections,
   sharedControls,
 } from '@superset-ui/chart-controls';
+import { t } from '@superset-ui/core';
 
-import { EchartsTimeseriesSeriesType } from '../../types';
+import {
+  hideHeader,
+  legendAdvancedSection,
+  minorTicks,
+  richTooltipSection,
+  seriesOrderSection,
+  showHeaderMetrics,
+  showValueSection,
+  showXAxisControl,
+  showYAxisControl,
+  truncateXAxis,
+  xAxisBounds,
+  xAxisLabelRotation,
+  xAxisTruncateSection,
+  yAxisTruncateSection,
+} from '../../../controls';
 import {
   DEFAULT_FORM_DATA,
   TIME_SERIES_DESCRIPTION_TEXT,
 } from '../../constants';
-import {
-  legendSection,
-  minorTicks,
-  richTooltipSection,
-  seriesOrderSection,
-  showValueSection,
-  truncateXAxis,
-  xAxisBounds,
-  xAxisLabelRotation,
-} from '../../../controls';
+import { EchartsTimeseriesSeriesType } from '../../types';
 
 const {
   area,
@@ -59,11 +66,23 @@ const {
 } = DEFAULT_FORM_DATA;
 const config: ControlPanelConfig = {
   controlPanelSections: [
-    sections.echartsTimeSeriesQueryWithXAxisSort,
+    {
+      ...sections.echartsTimeSeriesQueryWithXAxisSortAndMultiSort,
+      controlSetRows: [
+        ['x_axis_substitute'],
+        ...sections.echartsTimeSeriesQueryWithXAxisSortAndMultiSort.controlSetRows,
+      ],
+    },
     sections.advancedAnalyticsControls,
     sections.annotationsAndLayersControls,
     sections.forecastIntervalControls,
     sections.titleControls,
+    {
+      label: t('Display settings'),
+      expanded: true,
+      controlSetRows: [[hideHeader], [showHeaderMetrics]],
+    },
+    sections.factsSettingsControls,
     {
       label: t('Chart Options'),
       expanded: true,
@@ -170,8 +189,10 @@ const config: ControlPanelConfig = {
           },
         ],
         [minorTicks],
-        ...legendSection,
+        ...legendAdvancedSection,
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
+        [showXAxisControl],
+        ...xAxisTruncateSection,
         [
           {
             name: 'x_axis_time_format',
@@ -186,6 +207,8 @@ const config: ControlPanelConfig = {
         ...richTooltipSection,
         // eslint-disable-next-line react/jsx-key
         [<ControlSubSectionHeader>{t('Y Axis')}</ControlSubSectionHeader>],
+        [showYAxisControl],
+        ...yAxisTruncateSection,
         ['y_axis_format'],
         ['currency_format'],
         [

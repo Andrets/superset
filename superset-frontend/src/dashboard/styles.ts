@@ -97,3 +97,15 @@ export const chartContextMenuStyles = (theme: SupersetTheme) => css`
     min-width: ${theme.gridUnit * 40}px;
   }
 `;
+
+export const alertNotificationStyles = (theme: SupersetTheme) => css`
+  .ant-message-notice-content {
+    border-radius: ${theme.borderRadius}px;
+  }
+  .ant-message-notice-content:has(.ant-message-warning) {
+    background: ${theme.colors.warning.light2};
+  }
+  .ant-message-notice-content:has(.ant-message-error) {
+    background: ${theme.colors.error.light2};
+  }
+`;

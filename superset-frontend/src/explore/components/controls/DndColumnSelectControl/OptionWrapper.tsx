@@ -33,6 +33,7 @@ import { StyledColumnOption } from 'src/explore/components/optionRenderers';
 import { styled, isAdhocColumn } from '@superset-ui/core';
 import { ColumnMeta } from '@superset-ui/chart-controls';
 import Option from './Option';
+import { useMockColumn } from './hooks/useMockColumn';
 
 export const OptionLabel = styled.div`
   width: 100%;
@@ -45,6 +46,7 @@ export default function OptionWrapper(
   props: OptionProps & {
     type: string;
     onShiftOptions: (dragIndex: number, hoverIndex: number) => void;
+    formDataName: string;
   },
 ) {
   const {
@@ -64,6 +66,16 @@ export default function OptionWrapper(
   } = props;
   const ref = useRef<HTMLDivElement>(null);
   const labelRef = useRef<HTMLDivElement>(null);
+
+  const { mockColumnInfo } = useMockColumn(
+       column
+      ? {
+          type: 'column',
+          column_name: column.column_name,
+          formDataName: props.formDataName || '',
+        }
+      : undefined,
+  );
 
   const [{ isDragging }, drag] = useDrag({
     item: {
@@ -150,6 +162,26 @@ export default function OptionWrapper(
       column && isAdhocColumn(column)
         ? { verbose_name: column.label, expression: column.sqlExpression }
         : column;
+
+    if (mockColumnInfo) {
+      const newCols = {
+        ...column,
+        column_name: column.column_name + ` (${mockColumnInfo.label})`,
+      };
+
+      const newTransformedCol =
+        newCols && isAdhocColumn(newCols)
+          ? { verbose_name: newCols.label, expression: newCols.sqlExpression }
+          : newCols;
+      return (
+        <StyledColumnOption
+          column={newTransformedCol as ColumnMeta}
+          labelRef={labelRef}
+          showType
+        />
+      );
+    }
+
     return (
       <StyledColumnOption
         column={transformedCol as ColumnMeta}

@@ -19,15 +19,15 @@
 import { bindActionCreators } from 'redux';
 import { connect } from 'react-redux';
 import {
-  toggleExpandSlice,
   setFocusedFilterField,
+  toggleExpandSlice,
   unsetFocusedFilterField,
 } from 'src/dashboard/actions/dashboardState';
 import { updateComponents } from 'src/dashboard/actions/dashboardLayout';
 import { changeFilter } from 'src/dashboard/actions/dashboardFilters';
 import {
-  addSuccessToast,
   addDangerToast,
+  addSuccessToast,
 } from 'src/components/MessageToasts/actions';
 import { refreshChart } from 'src/components/Chart/chartAction';
 import { logEvent } from 'src/logger/actions';
@@ -38,6 +38,10 @@ import {
 import getFormDataWithExtraFilters from 'src/dashboard/util/charts/getFormDataWithExtraFilters';
 import Chart from 'src/dashboard/components/gridComponents/Chart';
 import { PLACEHOLDER_DATASOURCE } from 'src/dashboard/constants';
+import {
+  factsApplier,
+  externalCodesApplier,
+} from '../components/nativeFilters/SelectorsBar/SwapsModal/SwapsSelector';
 
 const EMPTY_OBJECT = {};
 
@@ -51,10 +55,32 @@ function mapStateToProps(
     sliceEntities,
     nativeFilters,
     common,
+    facts,
+    selectors,
   },
   ownProps,
 ) {
-  const { id, extraControls, setControlValue } = ownProps;
+  const {
+    id,
+    extraControls,
+    setControlValue,
+
+    selectedPeriod,
+    selectedMarket,
+    selectedProducts,
+    selectedFact,
+    selected100Markets,
+    selected100Products,
+    selectedComparisonPeriod,
+
+    selectedSelectorsForSorting = {},
+    selectorsDataLoaded,
+    customizeOptions,
+    rlsRestrictions,
+    korusExportInfo,
+    basicSelectedProducts,
+    basicSelected100Products,
+  } = ownProps;
   const chart = chartQueries[id] || EMPTY_OBJECT;
   const datasource =
     (chart && chart.form_data && datasources[chart.form_data.datasource]) ||
@@ -80,6 +106,42 @@ function mapStateToProps(
   });
 
   formData.dashboardId = dashboardInfo.id;
+  formData.selectedPeriod = selectedPeriod;
+  formData.selectedMarket = selectedMarket;
+  formData.selectedProducts = selectedProducts;
+
+  formData.selectedComparisonPeriod = selectedComparisonPeriod;
+  formData.selected100Markets = selected100Markets;
+  formData.selected100Products = selected100Products;
+  formData.selectedFact = selectedFact;
+
+  formData.customizeOptions = customizeOptions;
+
+  const filteredSelectors = {};
+  Object.entries(selectors.selectors || {}).forEach(([key, value]) => {
+    filteredSelectors[key] = {
+      ...value,
+      options: [],
+      dictOptions: [],
+      initialSelectedOptions: [],
+    };
+  });
+
+  formData.selectors = { ...selectors, selectors: filteredSelectors };
+  formData.rlsRestrictions = rlsRestrictions;
+  formData.korusExportInfo = korusExportInfo;
+
+  formData.basicSelectedProducts = basicSelectedProducts;
+  formData.basicSelected100Products = basicSelected100Products;
+
+  let newFormData = formData;
+  if (selectors.selectors?.facts?.isActive) {
+    newFormData = factsApplier(formData, facts);
+  }
+  newFormData = externalCodesApplier(
+    newFormData,
+    customizeOptions.externalCodes || [],
+  );
 
   return {
     chart,
@@ -89,7 +151,7 @@ function mapStateToProps(
     slice: sliceEntities.slices[id],
     timeout: dashboardInfo.common.conf.SUPERSET_WEBSERVER_TIMEOUT,
     filters: getActiveFilters() || EMPTY_OBJECT,
-    formData,
+    formData: newFormData,
     editMode: dashboardState.editMode,
     isExpanded: !!dashboardState.expandedSlices[id],
     supersetCanExplore: !!dashboardInfo.superset_can_explore,
@@ -101,6 +163,12 @@ function mapStateToProps(
     setControlValue,
     datasetsStatus,
     emitCrossFilters: !!dashboardInfo.crossFiltersEnabled,
+    selectedSelectors: selectedSelectorsForSorting,
+    selectorsDataLoaded,
+    stateForExcel: {
+      customizeOptions,
+      selectors,
+    },
   };
 }
 

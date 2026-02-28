@@ -243,7 +243,13 @@ class ChartRenderer extends React.Component {
   }
 
   render() {
-    const { chartAlert, chartStatus, chartId, emitCrossFilters } = this.props;
+    const {
+      chartAlert,
+      chartStatus,
+      chartId,
+      emitCrossFilters,
+      selectedSelectors,
+    } = this.props;
 
     // Skip chart rendering
     if (chartStatus === 'loading' || !!chartAlert || chartStatus === null) {
@@ -362,6 +368,7 @@ class ChartRenderer extends React.Component {
             postTransformProps={postTransformProps}
             emitCrossFilters={emitCrossFilters}
             legendState={this.state.legendState}
+            selectedSelectors={selectedSelectors}
             {...drillToDetailProps}
           />
         </div>

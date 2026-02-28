@@ -36,6 +36,9 @@ interface ColumnSelectPopoverTriggerProps {
   closePopover?: () => void;
   children: React.ReactNode;
   isTemporal?: boolean;
+  canSubstituteColumn?: boolean;
+  multi?: boolean;
+  formDataName?: string;
 }
 
 const defaultPopoverLabel = t('My column');
@@ -48,6 +51,9 @@ const ColumnSelectPopoverTrigger = ({
   isControlledComponent,
   children,
   isTemporal,
+  canSubstituteColumn,
+  multi,
+  formDataName,
   ...props
 }: ColumnSelectPopoverTriggerProps) => {
   // @ts-ignore
@@ -108,6 +114,9 @@ const ColumnSelectPopoverTrigger = ({
           setLabel={setPopoverLabel}
           getCurrentTab={getCurrentTab}
           isTemporal={isTemporal}
+          canSubstituteColumn={canSubstituteColumn}
+          multi={multi}
+          formDataName={formDataName}
         />
       </ExplorePopoverContent>
     ),

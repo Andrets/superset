@@ -18,16 +18,59 @@
  */
 import _JSONbig from 'json-bigint';
 import { cloneDeepWith } from 'lodash';
-
+import { JSONParser } from '@streamparser/json';
 import { ParseMethod, TextResponse, JsonResponse } from '../types';
 
 const JSONbig = _JSONbig({
   constructorAction: 'preserve',
 });
 
+// Стриминговый парсинг для очень больших JSON (> 500 МБ)
+async function parseStreamingJSON(response: Response): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const parser = new JSONParser({ paths: ['$'], keepStack: false });
+    let result: any;
+    const startTime = Date.now();
+
+    parser.onValue = parsedInfo => {
+      result = parsedInfo.value;
+    };
+
+    parser.onEnd = () => {
+      const endTime = Date.now();
+      console.log(`[parseStreamingJSON] Time taken: ${endTime - startTime}ms`);
+      resolve(result);
+    };
+
+    parser.onError = (err: Error) => {
+      reject(err);
+    };
+
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+
+    const pump = async (): Promise<void> => {
+      const { done, value } = await reader.read();
+      if (done) {
+        parser.end();
+        return;
+      }
+      try {
+        parser.write(decoder.decode(value, { stream: true }));
+        await pump();
+      } catch (err) {
+        reject(err);
+      }
+    };
+
+    pump().catch(reject);
+  });
+}
+
 export default async function parseResponse<T extends ParseMethod = 'json'>(
   apiPromise: Promise<Response>,
   parseMethod?: T,
+  useStreaming?: boolean,
 ) {
   type ReturnType = T extends 'raw' | null
     ? Response
@@ -53,6 +96,42 @@ export default async function parseResponse<T extends ParseMethod = 'json'>(
     return result as ReturnType;
   }
   if (parseMethod === 'json-bigint') {
+    // Пытаемся стандартный парсинг; если вернулся пустой результат или ошибка — стриминг
+    if (useStreaming) {
+      const contentLength = response.headers.get('content-length');
+      if (contentLength && Number(contentLength) > 9.5 * 1024 * 1024) {
+        const streamed = await parseStreamingJSON(response);
+        const result: JsonResponse = {
+          response,
+          json: streamed,
+        };
+        return result as ReturnType;
+      }
+      const clonedResponse = response.clone();
+      try {
+        const json = await response.json();
+        if (json === '') {
+          const streamed = await parseStreamingJSON(clonedResponse);
+          const result: JsonResponse = {
+            response,
+            json: streamed,
+          };
+          return result as ReturnType;
+        }
+        const result: JsonResponse = {
+          response,
+          json,
+        };
+        return result as ReturnType;
+      } catch (err) {
+        const streamed = await parseStreamingJSON(clonedResponse);
+        const result: JsonResponse = {
+          response,
+          json: streamed,
+        };
+        return result as ReturnType;
+      }
+    }
     const rawData = await response.text();
     const json = JSONbig.parse(rawData);
     const result: JsonResponse = {
@@ -67,6 +146,43 @@ export default async function parseResponse<T extends ParseMethod = 'json'>(
   }
   // by default treat this as json
   if (parseMethod === undefined || parseMethod === 'json') {
+    if (useStreaming) {
+      const contentLength = response.headers.get('content-length');
+      if (contentLength && Number(contentLength) > 9.5 * 1024 * 1024) {
+        const streamed = await parseStreamingJSON(response);
+        const result: JsonResponse = {
+          response,
+          json: streamed,
+        };
+        return result as ReturnType;
+      }
+
+      // Пытаемся стандартный парсинг; если вернулся пустой результат или ошибка — стриминг
+      const clonedResponse = response.clone();
+      try {
+        const json = await response.json();
+        if (json === '') {
+          const streamed = await parseStreamingJSON(clonedResponse);
+          const result: JsonResponse = {
+            response,
+            json: streamed,
+          };
+          return result as ReturnType;
+        }
+        const result: JsonResponse = {
+          json,
+          response,
+        };
+        return result as ReturnType;
+      } catch (err) {
+        const streamed = await parseStreamingJSON(clonedResponse);
+        const result: JsonResponse = {
+          response,
+          json: streamed,
+        };
+        return result as ReturnType;
+      }
+    }
     const json = await response.json();
     const result: JsonResponse = {
       json,
@@ -78,3 +194,58 @@ export default async function parseResponse<T extends ParseMethod = 'json'>(
     `Expected parseResponse=json|json-bigint|text|raw|null, got '${parseMethod}'.`,
   );
 }
+
+// OLD
+// export default async function parseResponse<T extends ParseMethod = 'json'>(
+//   apiPromise: Promise<Response>,
+//   parseMethod?: T,
+// ) {
+//   type ReturnType = T extends 'raw' | null
+//     ? Response
+//     : T extends 'json' | 'json-bigint' | undefined
+//       ? JsonResponse
+//       : T extends 'text'
+//         ? TextResponse
+//         : never;
+//   const response = await apiPromise;
+//   // reject failed HTTP requests with the raw response
+//   if (!response.ok) {
+//     return Promise.reject(response);
+//   }
+//   if (parseMethod === null || parseMethod === 'raw') {
+//     return response as ReturnType;
+//   }
+//   if (parseMethod === 'text') {
+//     const text = await response.text();
+//     const result: TextResponse = {
+//       response,
+//       text,
+//     };
+//     return result as ReturnType;
+//   }
+//   if (parseMethod === 'json-bigint') {
+//     const rawData = await response.text();
+//     const json = JSONbig.parse(rawData);
+//     const result: JsonResponse = {
+//       response,
+//       // `json-bigint` could not handle floats well, see sidorares/json-bigint#62
+//       // TODO: clean up after json-bigint>1.0.1 is released
+//       json: cloneDeepWith(json, (value: any) =>
+//         value?.isInteger?.() === false ? Number(value) : undefined,
+//       ),
+//     };
+//     return result as ReturnType;
+//   }
+//   // by default treat this as json
+//   if (parseMethod === undefined || parseMethod === 'json') {
+//     const json = await response.json();
+//     const result: JsonResponse = {
+//       json,
+//       response,
+//     };
+//     return result as ReturnType;
+//   }
+//   throw new Error(
+//     `Expected parseResponse=json|json-bigint|text|raw|null, got '${parseMethod}'.`,
+//   );
+// }

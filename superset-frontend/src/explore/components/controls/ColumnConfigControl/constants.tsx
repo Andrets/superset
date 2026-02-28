@@ -209,8 +209,6 @@ export const DEFAULT_CONFIG_FORM_LAYOUT: ColumnConfigFormLayout = {
       { name: 'horizontalAlign', override: { defaultValue: 'left' } },
     ],
     ['truncateLongCells'],
-    ['isVerticalOrHorizontal'],
-    ['columnLength'],
   ],
   [GenericDataType.Numeric]: [
     {
@@ -223,8 +221,6 @@ export const DEFAULT_CONFIG_FORM_LAYOUT: ColumnConfigFormLayout = {
         ['showCellBars'],
         ['alignPositiveNegative'],
         ['colorPositiveNegative'],
-        ['isVerticalOrHorizontal'],
-        ['columnLength'],
       ],
     },
     {
@@ -242,15 +238,11 @@ export const DEFAULT_CONFIG_FORM_LAYOUT: ColumnConfigFormLayout = {
       { name: 'horizontalAlign', override: { defaultValue: 'left' } },
     ],
     ['d3TimeFormat'],
-    ['isVerticalOrHorizontal'],
-    ['columnLength'],
   ],
   [GenericDataType.Boolean]: [
     [
       'columnWidth',
       { name: 'horizontalAlign', override: { defaultValue: 'left' } },
     ],
-    ['isVerticalOrHorizontal'],
-    ['columnLength'],
   ],
 };

@@ -37,6 +37,8 @@ import {
   UNSAVED_CHART_ID,
 } from 'src/explore/constants';
 import { DashboardStandaloneMode } from 'src/dashboard/util/constants';
+import { getChartDataRequest } from 'src/components/Chart/chartAction';
+import { factsDataApplier } from 'src/components/Chart/factsUtils';
 
 export function getChartKey(explore) {
   const { slice, form_data } = explore;
@@ -243,6 +245,7 @@ export const exportChart = ({
   resultType = 'full',
   force = false,
   ownState = {},
+  stateForExcel,
 }) => {
   let url;
   let payload;
@@ -267,7 +270,104 @@ export const exportChart = ({
     });
   }
 
-  SupersetClient.postForm(url, { form_data: safeStringify(payload) });
+  if (formData.useFacts) {
+    const colsToDrop = Array.isArray(formData.column_index_config)? formData.column_index_config?.filter(c=>c.hideColumn).map(c=>c.columnIndex):formData.colsToDrop
+    formData.colsToDrop = colsToDrop
+
+    getChartDataRequest({
+      setDataMask: () => {},
+      formData,
+      resultFormat: 'json',
+      resultType: 'full',
+      force: true,
+      method: 'POST',
+      requestParams: {},
+      ownState,
+    }).then(async ({ json }) => {
+      const query = buildV1ChartDataPayload({
+        formData,
+        resultFormat: 'json',
+        resultType: 'full',
+        force: true,
+        setDataMask: () => {},
+        ownState,
+      });
+
+      const newJson = await factsDataApplier(
+        formData,
+        json,
+        stateForExcel,
+        query,
+      );
+
+      const isExcel = resultFormat === 'xlsx';
+      const mimeType = isExcel
+        ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        : `text/${resultFormat};charset=utf-8;`;
+      const parseMethod = isExcel ? 'raw' : 'text';
+
+      const filename =
+        formData.korusExportInfo?.chart?.title ||
+        `${formData.viz_type || 'export'}-${Date.now()}`;
+
+      SupersetClient.post({
+        url: '/api/v1/chart/client_data',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          result_format: resultFormat,
+          result_type: resultType,
+          korus_export_info: formData.korusExportInfo,
+          json: newJson?.result,
+          selectors: query?.queries?.[0].selectors,
+          rls_restrictions: formData.rlsRestrictions,
+          form_data: formData,
+        }),
+        parseMethod,
+        useStreaming: formData.useFacts,
+      })
+        .then(res => {
+          if (isExcel) {
+            // For Excel files: res is a Response object, need to convert to blob
+            const response =
+              res instanceof Response ? res : res.response || res;
+            response
+              .blob()
+              .then(blob => {
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = filename.endsWith('.xlsx')
+                  ? filename
+                  : `${filename}.xlsx`;
+                a.click();
+                URL.revokeObjectURL(url);
+              })
+              .catch(err => {
+                console.error('Failed to download Excel file:', err);
+              });
+          } else {
+            // For CSV or other text formats: res is { response, text }
+            const textData = res.text || '';
+
+            // Create and download the file
+            const blob = new Blob([textData], { type: mimeType });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename.endsWith(`.${resultFormat}`)
+              ? filename
+              : `${filename}.${resultFormat}`;
+            a.click();
+            URL.revokeObjectURL(url);
+          }
+        })
+        .catch(err => {
+          console.error('Failed to export file:', err);
+        });
+    });
+  } else {
+    SupersetClient.postForm(url, { form_data: safeStringify(payload) });
+  }
 };
 
 export const exploreChart = (formData, requestParams) => {

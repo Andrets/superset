@@ -64,6 +64,7 @@ import { fetchDatasourceMetadata } from './datasources';
 import { updateDirectPathToFilter } from './dashboardFilters';
 import { SET_FILTER_CONFIG_COMPLETE } from './nativeFilters';
 import getOverwriteItems from '../util/getOverwriteItems';
+import { isImageFromAPI } from '../components/PropertiesModal/utils';
 
 export const SET_UNSAVED_CHANGES = 'SET_UNSAVED_CHANGES';
 export function setUnsavedChanges(hasUnsavedChanges) {
@@ -382,6 +383,10 @@ export function saveDashboardRequest(data, id, saveType) {
           : {
               certified_by: cleanedData.certified_by,
               certification_details: cleanedData.certification_details,
+              dashboard_description: cleanedData.dashboard_description || null,
+              ...(!isImageFromAPI(cleanedData.dashboard_image)
+                ? { dashboard_image: cleanedData.dashboard_image }
+                : {}),
               css: cleanedData.css,
               dashboard_title: cleanedData.dashboard_title,
               slug: cleanedData.slug,

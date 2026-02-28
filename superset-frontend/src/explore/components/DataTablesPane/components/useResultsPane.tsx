@@ -30,6 +30,9 @@ import { getClientErrorObject } from 'src/utils/getClientErrorObject';
 import { ResultsPaneProps, QueryResultInterface } from '../types';
 import { SingleQueryResultPane } from './SingleQueryResultPane';
 import { TableControls } from './DataTableControls';
+import { useSelector } from 'react-redux';
+import { buildV1ChartDataPayload } from 'src/explore/exploreUtils';
+import { factsDataApplier } from 'src/components/Chart/factsUtils';
 
 const Error = styled.pre`
   margin-top: ${({ theme }) => `${theme.gridUnit * 4}px`};
@@ -50,6 +53,10 @@ export const useResultsPane = ({
   const metadata = getChartMetadataRegistry().get(
     queryFormData?.viz_type || queryFormData?.vizType,
   );
+
+  // facts part
+  const state = useSelector((state: any) => state);
+  // facts end
 
   const [resultResp, setResultResp] = useState<QueryResultInterface[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -73,10 +80,26 @@ export const useResultsPane = ({
         formData: queryFormData,
         force: queryForce,
         resultFormat: 'json',
-        resultType: 'results',
+        resultType: 'full',
         ownState,
       })
-        .then(({ json }) => {
+        .then(({ json: innerJson }) => {
+          const json = queryFormData.useFacts
+            ? factsDataApplier(
+                queryFormData,
+                innerJson,
+                state,
+                buildV1ChartDataPayload({
+                  formData: queryFormData,
+                  resultFormat: 'json',
+                  resultType: 'full',
+                  force: queryForce,
+                  setDataMask: () => {},
+                  ownState: {},
+                }),
+              )
+            : innerJson;
+
           setResultResp(ensureIsArray(json.result));
           setResponseError('');
           cache.set(queryFormData, json.result);

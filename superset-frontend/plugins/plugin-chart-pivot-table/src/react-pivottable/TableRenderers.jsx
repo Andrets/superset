@@ -34,35 +34,6 @@ const parseLabel = value => {
   return String(value);
 };
 
-function AdaptiveHeaderLabel({ label }) {
-  const ref = React.useRef(null);
-  const [isVertical, setIsVertical] = React.useState(false);
-
-  React.useLayoutEffect(() => {
-    if (!ref.current) return;
-
-    const el = ref.current;
-    const isOverflowing = label.length > 16;
-
-    setIsVertical(isOverflowing);
-  }, [label]);
-
-  return (
-    <span
-      ref={ref}
-      className={
-        'toggle-val' + (isVertical ? ' vertical-header' : ' horizontal-header')
-      }
-      style={{
-        display: 'inline-block',
-        maxWidth: '100%',
-      }}
-    >
-      {label}
-    </span>
-  );
-}
-
 function displayHeaderCell(
   needToggle,
   ArrowIcon,
@@ -81,10 +52,10 @@ function displayHeaderCell(
       >
         {ArrowIcon}
       </span>
-      <AdaptiveHeaderLabel label={parseLabel(name)} />
+      <span className="toggle-val">{parseLabel(name)}</span>
     </span>
   ) : (
-    <AdaptiveHeaderLabel label={parseLabel(name)} />
+    parseLabel(name)
   );
 }
 

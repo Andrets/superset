@@ -435,7 +435,8 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
 
       {canExplore && (
         <Menu.Item key={MENU_KEYS.EXPLORE_CHART}>
-          <Link to={props.exploreUrl}>
+          {/*  временное решение проблемы редактирования чарта с подставленными фактами */}
+           <Link to={props.exploreUrl} target="_blank">
             <Tooltip title={getSliceHeaderTooltip(props.slice.slice_name)}>
               {t('Edit chart')}
             </Tooltip>

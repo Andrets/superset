@@ -40,6 +40,7 @@ export default function FlashProvider({ children, messages }: Props) {
   useComponentDidMount(() => {
     messages.forEach(message => {
       const [type, text] = message;
+      if (type === 'danger' && text === 'Отказано в доступе') return;
       const flash = flashObj[type];
       const toast = toasts[flash];
       if (toast) {

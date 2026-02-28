@@ -49,6 +49,11 @@ import {
   StyledMetricOption,
   StyledColumnOption,
 } from 'src/explore/components/optionRenderers';
+import { connect } from 'react-redux';
+import { bindActionCreators } from 'redux';
+import { refreshChart } from 'src/components/Chart/chartAction';
+import { MockColsEditor } from '../../MockColsEditor';
+import { setControlValue } from 'src/explore/actions/exploreActions';
 
 const propTypes = {
   onChange: PropTypes.func.isRequired,
@@ -62,6 +67,8 @@ const propTypes = {
   savedMetric: savedMetricType,
   datasource: PropTypes.object,
   isNewMetric: PropTypes.bool,
+  multi: PropTypes.bool,
+  formDataName: PropTypes.string,
   isLabelModified: PropTypes.bool,
 };
 
@@ -70,6 +77,28 @@ const defaultProps = {
   getCurrentTab: noOp,
   isNewMetric: false,
 };
+
+MockColsEditorWrapper.propTypes = {
+  isMock: PropTypes.bool,
+  isMultiple: PropTypes.bool,
+  multi: PropTypes.bool,
+  onMockComponentChange: PropTypes.func,
+};
+function MockColsEditorWrapper({
+  isMock,
+  isMultiple,
+  multi,
+  onMockComponentChange,
+}) {
+  return (
+    <MockColsEditor
+      isMock={isMock}
+      isMultiple={isMultiple}
+      onChange={onMockComponentChange}
+      canMultiple={multi}
+    />
+  );
+}
 
 const StyledSelect = styled(Select)`
   .metric-option {
@@ -85,13 +114,14 @@ const StyledSelect = styled(Select)`
 
 export const SAVED_TAB_KEY = 'SAVED';
 
-export default class AdhocMetricEditPopover extends React.PureComponent {
+class AdhocMetricEditPopover extends React.PureComponent {
   // "Saved" is a default tab unless there are no saved metrics for dataset
   defaultActiveTabKey = this.getDefaultTab();
 
   constructor(props) {
     super(props);
     this.onSave = this.onSave.bind(this);
+    this.onMockComponentChange = this.onMockComponentChange.bind(this);
     this.onResetStateAndClose = this.onResetStateAndClose.bind(this);
     this.onColumnChange = this.onColumnChange.bind(this);
     this.onAggregateChange = this.onAggregateChange.bind(this);
@@ -105,11 +135,23 @@ export default class AdhocMetricEditPopover extends React.PureComponent {
     this.refreshAceEditor = this.refreshAceEditor.bind(this);
     this.getDefaultTab = this.getDefaultTab.bind(this);
 
+    this.formData = this.props.state.explore.form_data;
+    this.mockCols = this.formData.mockCols || [];
+    this.mockCol = this.mockCols.find(
+      col =>
+        col.type === 'metric' &&
+        col.column_name === this.props.adhocMetric.column?.column_name &&
+        col.formDataName === this.props.formDataName,
+    );
+
     this.state = {
       adhocMetric: this.props.adhocMetric,
       savedMetric: this.props.savedMetric,
       width: POPOVER_INITIAL_WIDTH,
       height: POPOVER_INITIAL_HEIGHT,
+      mockTriggerd: false,
+      isMock: Boolean(this.mockCol),
+      isMultiple: Boolean(this.mockCol?.isMultiple),
     };
     document.addEventListener('mouseup', this.onMouseUp);
   }
@@ -157,8 +199,53 @@ export default class AdhocMetricEditPopover extends React.PureComponent {
     return adhocMetric.expressionType;
   }
 
+  onMockComponentChange(type, checked) {
+    this.setState({
+      [type === 'mock' ? 'isMock' : 'isMultiple']: checked,
+      mockTriggerd: true,
+    });
+  }
+
   onSave() {
     const { adhocMetric, savedMetric } = this.state;
+
+    const isMocSaveAvailable =
+      adhocMetric.expressionType === 'SIMPLE' && !savedMetric?.metric_name;
+
+    if (
+      this.state.isMock &&
+      isMocSaveAvailable &&
+      adhocMetric.column?.column_name
+    ) {
+      const newMockCol = {
+        type: 'metric',
+        formDataName: this.props.formDataName,
+        column_name: adhocMetric.column.column_name,
+        isMultiple: this.state.isMultiple,
+      };
+      const newMockCols = this.mockCol
+        ? this.mockCols.map((c, i) =>
+            i === this.mockCols.indexOf(this.mockCol) ? newMockCol : c,
+          )
+        : [...this.mockCols, newMockCol];
+
+      this.props.setControlValue('mockCols', newMockCols);
+    } else {
+      const name = adhocMetric.column?.column_name || '';
+
+      const newMockCols = this.mockCol
+        ? this.mockCols.filter(
+            (c, i) =>
+              !(
+                c.type === 'metric' &&
+                c.column_name === name &&
+                c.formDataName === this.props.formDataName
+              ),
+          )
+        : this.mockCols;
+
+      this.props.setControlValue('mockCols', newMockCols);
+    }
 
     const metric = savedMetric?.metric_name ? savedMetric : adhocMetric;
     const oldMetric = this.props.savedMetric?.metric_name
@@ -348,6 +435,7 @@ export default class AdhocMetricEditPopover extends React.PureComponent {
     const stateIsValid = adhocMetric.isValid() || savedMetric?.metric_name;
     const hasUnsavedChanges =
       isLabelModified ||
+      this.state.mockTriggerd ||
       isNewMetric ||
       !adhocMetric.equals(propsAdhocMetric) ||
       (!(
@@ -375,7 +463,7 @@ export default class AdhocMetricEditPopover extends React.PureComponent {
           data-test="adhoc-metric-edit-tabs"
           defaultActiveKey={this.defaultActiveTabKey}
           className="adhoc-metric-edit-tabs"
-          style={{ height: this.state.height, width: this.state.width }}
+          style={{ minHeight: this.state.height, width: this.state.width }}
           onChange={this.onTabChange}
           allowOverflow
         >
@@ -462,6 +550,12 @@ export default class AdhocMetricEditPopover extends React.PureComponent {
                 {...aggregateSelectProps}
               />
             </FormItem>
+            <MockColsEditorWrapper
+              multi={this.props.multi}
+              isMock={this.state.isMock}
+              isMultiple={this.state.isMultiple}
+              onMockComponentChange={this.onMockComponentChange}
+            />
           </Tabs.TabPane>
           <Tabs.TabPane
             key={EXPRESSION_TYPES.SQL}
@@ -534,3 +628,21 @@ export default class AdhocMetricEditPopover extends React.PureComponent {
 }
 AdhocMetricEditPopover.propTypes = propTypes;
 AdhocMetricEditPopover.defaultProps = defaultProps;
+
+function mapStateToProps(state, ownProps) {
+  return { ...ownProps, state };
+}
+
+function mapDispatchToProps(dispatch) {
+  return bindActionCreators(
+    {
+      setControlValue,
+    },
+    dispatch,
+  );
+}
+
+export default connect(
+  mapStateToProps,
+  mapDispatchToProps,
+)(AdhocMetricEditPopover);

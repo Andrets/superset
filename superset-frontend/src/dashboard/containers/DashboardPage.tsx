@@ -49,8 +49,19 @@ import {
 import DashboardContainer from 'src/dashboard/containers/Dashboard';
 
 import shortid from 'shortid';
+import { triggerQuery } from 'src/components/Chart/chartAction';
+import {
+  resetAllParams,
+  setDefaultDasboardTab,
+  setGroupsEnabled,
+  setSelectorsInfoLoaded,
+  updateInitialSelectorsToGet,
+  updateSelectorByKey,
+  updateSelectorsToGet,
+} from '../features/selectors/selectorsSlice';
 import { RootState } from '../types';
 import {
+  alertNotificationStyles,
   chartContextMenuStyles,
   filterCardPopoverStyle,
   headerStyles,
@@ -58,6 +69,16 @@ import {
 import SyncDashboardState, {
   getDashboardContextLocalStorage,
 } from '../components/SyncDashboardState';
+import { selectorType } from '../components/nativeFilters/constants';
+import { InitialState } from '../features/selectors/types';
+import {
+  setShowTitleFlag,
+  updateAllChartSwaps,
+  updateAllGroupSwaps,
+  setUseGroupSwaps,
+} from '../features/facts/factsSlice';
+import { getUserCompanies, getUserOrders } from '../reducers/ordersSlice';
+import { getExternalCodes } from '../reducers/customizeSlice';
 
 export const DashboardPageIdContext = React.createContext('');
 
@@ -100,6 +121,18 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   const error = dashboardApiError || chartsApiError;
   const readyToRender = Boolean(dashboard && charts);
   const { dashboard_title, css, metadata, id = 0 } = dashboard || {};
+
+  const chartsIds = charts?.map((chart) => chart.id);
+
+  const { selectors }: InitialState = useSelector(
+    (state: RootState) => state.selectors,
+  );
+  const { selectedDict } = selectors.facts;
+
+  const {
+    companies: { selectedValue: selectedCompany, loaded: compainesLoaded },
+    orders: { loaded: ordersLoaded },
+  } = useSelector((state: RootState) => state.orders);
 
   useEffect(() => {
     // mark tab id as redundant when user closes browser tab - a new id will be
@@ -160,11 +193,183 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
             dataMask,
           }),
         );
+        const { selector_configuration } = metadata;
+
+        if (selector_configuration) {
+          const [factsSelector] = selector_configuration.filter(
+            (el) => el.type_selector === selectorType.facts,
+          );
+          const factIds = [];
+          const selectorsToGet = [];
+
+          if (factsSelector) {
+            if (
+              factsSelector.groupSwaps &&
+              Array.isArray(factsSelector.groupSwaps)
+            ) {
+              dispatch(
+                updateAllGroupSwaps({ groupSwaps: factsSelector.groupSwaps }),
+              );
+            }
+            dispatch(setUseGroupSwaps(factsSelector.useGroupSwaps || false));
+            if (
+              factsSelector.chartSwaps &&
+              Array.isArray(factsSelector.chartSwaps)
+            ) {
+              dispatch(
+                updateAllChartSwaps({ swaps: factsSelector.chartSwaps }),
+              );
+              dispatch(setShowTitleFlag(factsSelector.showSliceTitle));
+            }
+          }
+
+          // if (factsSelector?.selected) {
+          //   factIds = await getFactIds(
+          //     factsSelector.selected_facts,
+          //     factsSelector.datasource_id,
+          //     factsSelector.datasource_type,
+          //     factsSelector.column_name,
+          //   );
+          // }
+          selector_configuration.forEach((el) => {
+            if (el.type_selector === 'customize_options') {
+              dispatch(setDefaultDasboardTab(el.defaultTab || 'selectors'));
+            }
+
+            if (el.type_selector === 'groups') {
+              dispatch(setGroupsEnabled(el.selected));
+            }
+            if (el.type_selector === selectorType.period) {
+              if (el.selected) {
+                selectorsToGet.push(selectorType.period);
+              }
+              dispatch(
+                updateSelectorByKey({
+                  key: 'period',
+                  updates: {
+                    isActive: el.selected,
+                    showInDashboardLegend: el?.showInDashboardLegend ?? false,
+                  },
+                }),
+              );
+            }
+            if (el.type_selector === selectorType.comparisonPeriod) {
+              if (el.selected) {
+                selectorsToGet.push(selectorType.comparisonPeriod);
+              }
+              dispatch(
+                updateSelectorByKey({
+                  key: 'comparisonPeriod',
+                  updates: {
+                    isActive: el.selected,
+                    showInDashboardLegend: el?.showInDashboardLegend ?? false,
+                  },
+                }),
+              );
+            }
+            if (el.type_selector === selectorType.market) {
+              if (el.selected) {
+                selectorsToGet.push(selectorType.market);
+              }
+              dispatch(
+                updateSelectorByKey({
+                  key: 'market',
+                  updates: {
+                    isActive: el.selected,
+                    dashboardQuantity: el.max_selection || 1,
+                    constructorQuantity: el.max_constructor_selection || 10,
+                    showInDashboardLegend: el?.showInDashboardLegend ?? false,
+                  },
+                }),
+              );
+            }
+            if (el.type_selector === selectorType.marketAll) {
+              if (el.selected) {
+                selectorsToGet.push(selectorType.marketAll);
+              }
+              dispatch(
+                updateSelectorByKey({
+                  key: 'marketAll',
+                  updates: {
+                    isActive: el.selected,
+                  },
+                }),
+              );
+            }
+            if (el.type_selector === selectorType.product) {
+              if (el.selected) {
+                selectorsToGet.push(selectorType.product);
+              }
+              dispatch(
+                updateSelectorByKey({
+                  key: 'product',
+                  updates: {
+                    isActive: el.selected,
+                    dashboardQuantity: el.max_selection || 1,
+                    constructorQuantity: el.max_constructor_selection || 10,
+                    onlyAdvancedMode: el.only_advanced,
+                    showInDashboardLegend: el?.showInDashboardLegend ?? false,
+                  },
+                }),
+              );
+            }
+            if (el.type_selector === selectorType.productAll) {
+              if (el.selected) {
+                selectorsToGet.push(selectorType.productAll);
+              }
+              dispatch(
+                updateSelectorByKey({
+                  key: 'productAll',
+                  updates: {
+                    isActive: el.selected,
+                    onlyAdvancedMode: el.only_advanced,
+                    showInDashboardLegend: el?.showInDashboardLegend ?? false,
+                  },
+                }),
+              );
+            }
+            if (el.type_selector === selectorType.facts) {
+              const selectedDictOptions = el.selected_facts?.map((fact) => ({
+                label: fact,
+                value: fact,
+              }));
+
+              dispatch(
+                updateSelectorByKey({
+                  key: 'facts',
+                  updates: {
+                    isActive: el.selected,
+                    dictOptions: selectedDictOptions || [],
+                    options: selectedDictOptions || [],
+                    selectedDict: {
+                      ...selectedDict,
+                      datasource_name: el.datasource_name,
+                      datasource_type: el.datasource_type,
+                      datasource_id: el.datasource_id,
+                      column: el.column_name,
+                      options_ids: factIds,
+                    },
+                    showInDashboardLegend: el?.showInDashboardLegend ?? false,
+                  },
+                }),
+              );
+            }
+          });
+          dispatch(updateInitialSelectorsToGet(selectorsToGet));
+          dispatch(updateSelectorsToGet(selectorsToGet));
+        }
+        dispatch(setSelectorsInfoLoaded(true));
       }
       return null;
     }
     if (id) getDataMaskApplied();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      dispatch(resetAllParams());
+      chartsIds?.forEach(id => {
+        dispatch(triggerQuery(false, id));
+      });
+    };
   }, [readyToRender]);
 
   useEffect(() => {
@@ -182,7 +387,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       // when dashboard unmounts or changes
       return injectCustomCss(css);
     }
-    return () => {};
+    return () => { };
   }, [css]);
 
   useEffect(() => {
@@ -208,6 +413,19 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
     }
   }, [addDangerToast, datasets, datasetsApiError, dispatch]);
 
+  useEffect(() => {
+    if (!compainesLoaded) {
+      dispatch(getUserCompanies());
+    }
+    dispatch(getExternalCodes());
+  }, [dispatch]);
+
+  useEffect(() => {
+    if (selectedCompany && !ordersLoaded) {
+      dispatch(getUserOrders(selectedCompany.id));
+    }
+  }, [dispatch, selectedCompany]);
+
   if (error) throw error; // caught in error boundary
   if (!readyToRender || !hasDashboardInfoInitiated) return <Loading />;
 
@@ -218,6 +436,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
           filterCardPopoverStyle(theme),
           headerStyles(theme),
           chartContextMenuStyles(theme),
+          alertNotificationStyles(theme),
         ]}
       />
       <SyncDashboardState dashboardPageId={dashboardPageId} />

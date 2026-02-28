@@ -16,13 +16,13 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import React, { CSSProperties } from 'react';
-import { css, Metric, styled, t, useTheme } from '@superset-ui/core';
+import React, {CSSProperties} from 'react';
+import {css, Metric, styled, t, useTheme} from '@superset-ui/core';
 
 import Icons from 'src/components/Icons';
 import DatasourcePanelDragOption from './DatasourcePanelDragOption';
-import { DndItemType } from '../DndItemType';
-import { DndItemValue } from './types';
+import {DndItemType} from '../DndItemType';
+import {DndItemValue} from './types';
 
 export type DataSourcePanelColumn = {
   is_dttm?: boolean | null;
@@ -170,12 +170,14 @@ const DatasourcePanelItem: React.FC<Props> = ({ index, style, data }) => {
     ? index >= 1
     : index > metricSlice.length + EXTRA_LINES;
   const HEADER_LINE = isColumnSection
-    ? metricSlice.length + EXTRA_LINES + 1
+    ? metricSlice.length +
+      EXTRA_LINES +
+      (collapseColumns && collapseMetrics ? 0 : 1)
     : 0;
   const SUBTITLE_LINE = HEADER_LINE + 1;
   const BOTTOM_LINE =
     (isColumnSection ? columnSlice.length : metricSlice.length) +
-    (collapseMetrics ? HEADER_LINE : SUBTITLE_LINE) +
+    (collapseMetrics ? HEADER_LINE + 1 : SUBTITLE_LINE) +
     1;
   const collapsed = isColumnSection ? collapseColumns : collapseMetrics;
   const setCollapse = isColumnSection

@@ -230,6 +230,7 @@ const MetricsControl = ({
           savedMetricsOptions={savedMetricOptions}
           savedMetric={emptySavedMetric}
           datasource={datasource}
+          multi={multi}
           isNew
         >
           {trigger}
@@ -243,6 +244,7 @@ const MetricsControl = ({
       newAdhocMetric,
       onNewMetric,
       savedMetricOptions,
+      multi,
     ],
   );
 

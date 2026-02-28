@@ -21,7 +21,7 @@ import { Tag as AntdTag } from 'antd';
 import { styled, useCSSTextTruncation } from '@superset-ui/core';
 import { Tooltip } from '../Tooltip';
 import { CustomTagProps } from './types';
-import { SELECT_ALL_VALUE } from './utils';
+import { SELECT_ALL_VALUE, SELECT_FIRST_N_VALUE } from './utils';
 import { NoElement } from './styles';
 
 const StyledTag = styled(AntdTag)`
@@ -41,7 +41,10 @@ const StyledTag = styled(AntdTag)`
 const Tag = (props: any) => {
   const [tagRef, tagIsTruncated] = useCSSTextTruncation<HTMLSpanElement>();
   return (
-    <Tooltip title={tagIsTruncated ? props.children : null}>
+    <Tooltip
+      title={tagIsTruncated ? props.children : null}
+      placement={props.tooltipPlacement}
+    >
       <StyledTag {...props} className="ant-select-selection-item">
         <span className="tag-content" ref={tagRef}>
           {props.children}
@@ -54,28 +57,34 @@ const Tag = (props: any) => {
 /**
  * Custom tag renderer
  */
-export const customTagRender = (props: CustomTagProps) => {
-  const { label, value } = props;
+export const createCustomTagRender =
+  (tooltipPlacement: 'top' | 'bottom' | 'left' | 'right') =>
+    (props: CustomTagProps) => {
+      const { label, value } = props;
 
-  const onPreventMouseDown = (event: React.MouseEvent<HTMLElement>) => {
-    // if close icon is clicked, stop propagation to avoid opening the dropdown
-    const target = event.target as HTMLElement;
-    if (
-      target.tagName === 'svg' ||
-      target.tagName === 'path' ||
-      (target.tagName === 'span' &&
-        target.className.includes('ant-tag-close-icon'))
-    ) {
-      event.stopPropagation();
-    }
-  };
+      const onPreventMouseDown = (event: React.MouseEvent<HTMLElement>) => {
+        // if close icon is clicked, stop propagation to avoid opening the dropdown
+        const target = event.target as HTMLElement;
+        if (
+          target.tagName === 'svg' ||
+          target.tagName === 'path' ||
+          (target.tagName === 'span' &&
+            target.className.includes('ant-tag-close-icon'))
+        ) {
+          event.stopPropagation();
+        }
+      };
 
-  if (value !== SELECT_ALL_VALUE) {
-    return (
-      <Tag onMouseDown={onPreventMouseDown} {...(props as object)}>
-        {label}
-      </Tag>
-    );
-  }
-  return <NoElement />;
-};
+      if (value !== SELECT_ALL_VALUE && value !== SELECT_FIRST_N_VALUE) {
+        return (
+          <Tag
+            onMouseDown={onPreventMouseDown}
+            tooltipPlacement={tooltipPlacement}
+            {...(props as object)}
+          >
+            {label}
+          </Tag>
+        );
+      }
+      return <NoElement />;
+    };

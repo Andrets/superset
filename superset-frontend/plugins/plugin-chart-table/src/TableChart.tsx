@@ -41,6 +41,7 @@ import {
   DTTM_ALIAS,
   ensureIsArray,
   GenericDataType,
+  getNumberFormatter,
   getSelectedText,
   getTimeFormatterForGranularity,
   BinaryQueryObjectFilterClause,
@@ -51,8 +52,16 @@ import {
   useTheme,
 } from '@superset-ui/core';
 import { isNumber } from 'lodash';
-import { InfoCircleOutlined } from '@ant-design/icons';
-import { Tooltip } from '@superset-ui/chart-controls';
+import {
+  InfoCircleOutlined,
+  CaretUpOutlined,
+  CaretDownOutlined,
+  MinusOutlined,
+} from '@ant-design/icons';
+import {
+  Comparator,
+  Tooltip,
+} from '@superset-ui/chart-controls';
 import { DataColumnMeta, TableChartTransformedProps } from './types';
 import DataTable, {
   DataTableProps,
@@ -66,9 +75,17 @@ import { formatColumnValue } from './utils/formatValue';
 import { PAGE_SIZE_OPTIONS } from './consts';
 import { updateExternalFormData } from './DataTable/utils/externalAPIs';
 import getScrollBarSize from './DataTable/utils/getScrollBarSize';
-import AdaptiveHeaderLabel from './DataTable/components/AdaptiveHeaderLabel';
+import { theme } from 'src/preamble';
 
 type ValueRange = [number, number];
+type ColumnConditionalFormattingConfig = {
+  operator: Comparator;
+  targetValue?: number;
+  targetValueLeft?: number;
+  targetValueRight?: number;
+  figure?: 'triangle-down' | 'triangle-up' | 'dash';
+  figureColor?: { r: number; g: number; b: number; a?: number };
+};
 
 interface TableSize {
   width: number;
@@ -151,9 +168,92 @@ function cellBackground({
   value: number;
   colorPositiveNegative: boolean;
 }) {
+  // пока красим одним цветом 
+  return `rgba(90,193,137,0.5)`
   const r = colorPositiveNegative && value < 0 ? 150 : 0;
   return `rgba(${r},0,0,0.2)`;
 }
+
+const getSignElement = (element: {
+  figure?: 'triangle-down' | 'triangle-up' | 'dash';
+  figureColor?: { r: number; g: number; b: number; a?: number };
+}) => {
+  const color = element.figureColor
+    ? `rgba(${element.figureColor.r}, ${element.figureColor.g}, ${element.figureColor.b
+    }, ${element.figureColor.a ?? 1})`
+    : theme.colors.grayscale.base;
+  if (element.figure === 'triangle-up') {
+    return <CaretUpOutlined style={{ color }} />;
+  }
+  if (element.figure === 'triangle-down') {
+    return <CaretDownOutlined style={{ color }} />;
+  }
+  if (element.figure === 'dash') {
+    return <MinusOutlined style={{ color }} />;
+  }
+
+  return undefined;
+};
+
+const getSign = (value: number, cf: ColumnConditionalFormattingConfig) => {
+  const targetValue = cf.targetValue ?? 0;
+  const targetValueLeft = cf.targetValueLeft ?? 0;
+  const targetValueRight = cf.targetValueRight ?? 0;
+  if (cf.operator === Comparator.None) {
+    return undefined;
+  }
+  if (cf.operator === Comparator.GreaterThan) {
+    return value > targetValue
+      ? { figure: cf.figure, figureColor: cf.figureColor }
+      : undefined;
+  }
+  if (cf.operator === Comparator.LessThan) {
+    return value < targetValue
+      ? { figure: cf.figure, figureColor: cf.figureColor }
+      : undefined;
+  }
+  if (cf.operator === Comparator.GreaterOrEqual) {
+    return value >= targetValue
+      ? { figure: cf.figure, figureColor: cf.figureColor }
+      : undefined;
+  }
+  if (cf.operator === Comparator.LessOrEqual) {
+    return value <= targetValue
+      ? { figure: cf.figure, figureColor: cf.figureColor }
+      : undefined;
+  }
+  if (cf.operator === Comparator.Equal) {
+    return value === targetValue
+      ? { figure: cf.figure, figureColor: cf.figureColor }
+      : undefined;
+  }
+  if (cf.operator === Comparator.NotEqual) {
+    return value !== targetValue
+      ? { figure: cf.figure, figureColor: cf.figureColor }
+      : undefined;
+  }
+  if (cf.operator === Comparator.Between) {
+    return value > targetValueLeft && value < targetValueRight
+      ? { figure: cf.figure, figureColor: cf.figureColor }
+      : undefined;
+  }
+  if (cf.operator === Comparator.BetweenOrEqual) {
+    return value >= targetValueLeft && value <= targetValueRight
+      ? { figure: cf.figure, figureColor: cf.figureColor }
+      : undefined;
+  }
+  if (cf.operator === Comparator.BetweenOrLeftEqual) {
+    return value >= targetValueLeft && value < targetValueRight
+      ? { figure: cf.figure, figureColor: cf.figureColor }
+      : undefined;
+  }
+  if (cf.operator === Comparator.BetweenOrRightEqual) {
+    return value > targetValueLeft && value <= targetValueRight
+      ? { figure: cf.figure, figureColor: cf.figureColor }
+      : undefined;
+  }
+  return undefined;
+};
 
 function SortIcon<D extends object>({ column }: { column: ColumnInstance<D> }) {
   const { isSorted, isSortedDesc } = column;
@@ -190,7 +290,7 @@ function SelectPageSize({
       <select
         className="form-control input-sm"
         value={current}
-        onBlur={() => {}}
+        onBlur={() => { }}
         onChange={e => {
           onChange(Number((e.target as HTMLSelectElement).value));
         }}
@@ -217,6 +317,9 @@ const getNoResultsMessage = (filter: string) =>
 export default function TableChart<D extends DataRecord = DataRecord>(
   props: TableChartTransformedProps<D> & {
     sticky?: DataTableProps<D>['sticky'];
+    columnIndexConfig: any[];
+    tableValueFormatter: (value: number) => string;
+    tableTooltipFormatter?: (value: number) => string;
   },
 ) {
   const {
@@ -241,9 +344,15 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     sticky = true, // whether to use sticky header
     columnColorFormatters,
     allowRearrangeColumns = false,
+    pinFirstRow = false,
+    pinFirstCol = false,
     onContextMenu,
     emitCrossFilters,
+    columnIndexConfig,
+    tableValueFormatter,
+    tableTooltipFormatter,
   } = props;
+
   const timestampFormatter = useCallback(
     value => getTimeFormatterForGranularity(timeGrain)(value),
     [timeGrain],
@@ -323,21 +432,21 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             groupBy.length === 0
               ? []
               : groupBy.map(col => {
-                  const val = ensureIsArray(updatedFilters?.[col]);
-                  if (!val.length)
-                    return {
-                      col,
-                      op: 'IS NULL' as const,
-                    };
+                const val = ensureIsArray(updatedFilters?.[col]);
+                if (!val.length)
                   return {
                     col,
-                    op: 'IN' as const,
-                    val: val.map(el =>
-                      el instanceof Date ? el.getTime() : el!,
-                    ),
-                    grain: col === DTTM_ALIAS ? timeGrain : undefined,
+                    op: 'IS NULL' as const,
                   };
-                }),
+                return {
+                  col,
+                  op: 'IN' as const,
+                  val: val.map(el =>
+                    el instanceof Date ? el.getTime() : el!,
+                  ),
+                  grain: col === DTTM_ALIAS ? timeGrain : undefined,
+                };
+              }),
         },
         filterState: {
           label: labelElements.join(', '),
@@ -377,46 +486,46 @@ export default function TableChart<D extends DataRecord = DataRecord>(
   const handleContextMenu =
     onContextMenu && !isRawRecords
       ? (
-          value: D,
-          cellPoint: {
-            key: string;
-            value: DataRecordValue;
-            isMetric?: boolean;
-          },
-          clientX: number,
-          clientY: number,
-        ) => {
-          const drillToDetailFilters: BinaryQueryObjectFilterClause[] = [];
-          columnsMeta.forEach(col => {
-            if (!col.isMetric) {
-              const dataRecordValue = value[col.key];
-              drillToDetailFilters.push({
-                col: col.key,
-                op: '==',
-                val: dataRecordValue as string | number | boolean,
-                formattedVal: formatColumnValue(col, dataRecordValue)[1],
-              });
-            }
-          });
-          onContextMenu(clientX, clientY, {
-            drillToDetail: drillToDetailFilters,
-            crossFilter: cellPoint.isMetric
-              ? undefined
-              : getCrossFilterDataMask(cellPoint.key, cellPoint.value),
-            drillBy: cellPoint.isMetric
-              ? undefined
-              : {
-                  filters: [
-                    {
-                      col: cellPoint.key,
-                      op: '==',
-                      val: cellPoint.value as string | number | boolean,
-                    },
-                  ],
-                  groupbyFieldName: 'groupby',
+        value: D,
+        cellPoint: {
+          key: string;
+          value: DataRecordValue;
+          isMetric?: boolean;
+        },
+        clientX: number,
+        clientY: number,
+      ) => {
+        const drillToDetailFilters: BinaryQueryObjectFilterClause[] = [];
+        columnsMeta.forEach(col => {
+          if (!col.isMetric) {
+            const dataRecordValue = value[col.key];
+            drillToDetailFilters.push({
+              col: col.key,
+              op: '==',
+              val: dataRecordValue as string | number | boolean,
+              formattedVal: formatColumnValue(col, dataRecordValue)[1],
+            });
+          }
+        });
+        onContextMenu(clientX, clientY, {
+          drillToDetail: drillToDetailFilters,
+          crossFilter: cellPoint.isMetric
+            ? undefined
+            : getCrossFilterDataMask(cellPoint.key, cellPoint.value),
+          drillBy: cellPoint.isMetric
+            ? undefined
+            : {
+              filters: [
+                {
+                  col: cellPoint.key,
+                  op: '==',
+                  val: cellPoint.value as string | number | boolean,
                 },
-          });
-        }
+              ],
+              groupbyFieldName: 'groupby',
+            },
+        });
+      }
       : undefined;
 
   const getColumnConfigs = useCallback(
@@ -430,9 +539,19 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         isPercentMetric,
         config = {},
       } = column;
+
+      const columnIndexConfigItem = columnIndexConfig.find(
+        config => config.columnIndex === i,
+      );
       const columnWidth = Number.isNaN(Number(config.columnWidth))
         ? config.columnWidth
         : Number(config.columnWidth);
+      const columnValueFormatter = columnIndexConfigItem?.cellValueD3Format
+        ? getNumberFormatter(columnIndexConfigItem.cellValueD3Format)
+        : undefined;
+      const columnTitleFormatter = columnIndexConfigItem?.cellTitleD3Format
+        ? getNumberFormatter(columnIndexConfigItem.cellTitleD3Format)
+        : undefined;
 
       // inline style for both th and td cell
       const sharedStyle: CSSProperties = getSharedStyle(column);
@@ -461,13 +580,6 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         (isMetric || isRawRecords || isPercentMetric) &&
         getValueRange(key, alignPositiveNegative);
 
-      const verticalOrHorizontal =
-        config.isVerticalOrHorizontal === undefined
-          ? 'horizontal'
-          : config.isVerticalOrHorizontal
-            ? 'vertical'
-            : 'horizontal';
-
       let className = '';
       if (emitCrossFilters && !isMetric) {
         className += ' dt-is-filter';
@@ -480,8 +592,16 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         // so we ask TS not to check.
         accessor: ((datum: D) => datum[key]) as never,
         Cell: ({ value, row }: { value: DataRecordValue; row: Row<D> }) => {
-          const [isHtml, text] = formatColumnValue(column, value);
-          const html = isHtml ? { __html: text } : undefined;
+          const [isHtml, defaultText] = formatColumnValue(
+            column,
+            value,
+            tableValueFormatter,
+          );
+          const formattedCellText =
+            typeof value === 'number' && columnValueFormatter
+              ? columnValueFormatter(value)
+              : defaultText;
+          const html = isHtml ? { __html: defaultText } : undefined;
 
           let backgroundColor;
           if (hasColumnColorFormatters) {
@@ -498,48 +618,71 @@ export default function TableChart<D extends DataRecord = DataRecord>(
               });
           }
 
+          let signElement: React.ReactNode | undefined;
+          if (columnIndexConfigItem?.conditionalFormatting?.length > 0) {
+            columnIndexConfigItem?.conditionalFormatting.forEach(
+              (cf: ColumnConditionalFormattingConfig) => {
+                const signFound = getSign(value as number, cf);
+                if (signFound) {
+                  signElement = getSignElement(signFound);
+                }
+              },
+            );
+          }
+
           const StyledCell = styled.td`
             text-align: ${sharedStyle.textAlign};
             white-space: ${value instanceof Date ? 'nowrap' : undefined};
             position: relative;
             background: ${backgroundColor || undefined};
+            border-left: ${columnIndexConfigItem?.borderLeft
+              ? `2px solid ${theme.colors.grayscale.base}`
+              : undefined};
+            border-right: ${columnIndexConfigItem?.borderRight
+              ? `2px solid ${theme.colors.grayscale.base}`
+              : undefined};
           `;
-
           const cellBarStyles = css`
             position: absolute;
             height: 100%;
             display: block;
             top: 0;
             ${valueRange &&
+            columnIndexConfigItem?.showHistogram &&
             `
                 width: ${`${cellWidth({
-                  value: value as number,
-                  valueRange,
-                  alignPositiveNegative,
-                })}%`};
+              value: value as number,
+              valueRange,
+              alignPositiveNegative,
+            })}%`};
                 left: ${`${cellOffset({
-                  value: value as number,
-                  valueRange,
-                  alignPositiveNegative,
-                })}%`};
+              value: value as number,
+              valueRange,
+              alignPositiveNegative,
+            })}%`};
                 background-color: ${cellBackground({
-                  value: value as number,
-                  colorPositiveNegative,
-                })};
+              value: value as number,
+              colorPositiveNegative,
+            })};
               `}
           `;
 
           const cellProps = {
             // show raw number in title in case of numeric values
-            title: typeof value === 'number' ? String(value) : undefined,
+            title:
+              typeof value === 'number'
+                ? columnTitleFormatter?.(value) ??
+                  tableTooltipFormatter?.(value) ??
+                  String(value)
+                : undefined,
             onClick:
               emitCrossFilters && !valueRange && !isMetric
                 ? () => {
-                    // allow selecting text in a cell
-                    if (!getSelectedText()) {
-                      toggleFilter(key, value);
-                    }
+                  // allow selecting text in a cell
+                  if (!getSelectedText()) {
+                    toggleFilter(key, value);
                   }
+                }
                 : undefined,
             onContextMenu: (e: MouseEvent) => {
               if (handleContextMenu) {
@@ -594,10 +737,12 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                   className="dt-truncate-cell"
                   style={columnWidth ? { width: columnWidth } : undefined}
                 >
-                  {text}
+                  {formattedCellText} {signElement}
                 </div>
               ) : (
-                text
+                <>
+                  {formattedCellText} {signElement}
+                </>
               )}
             </StyledCell>
           );
@@ -644,11 +789,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                 alignItems: 'flex-end',
               }}
             >
-              <AdaptiveHeaderLabel
-                vertical={verticalOrHorizontal === 'vertical'}
-                columnLength={config.columnLength ? config.columnLength : 0}
-                label={label}
-              />
+              <span data-column-name={col.id}>{label}</span>
               <SortIcon column={col} />
             </div>
           </th>
@@ -701,10 +842,15 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       columnOrderToggle,
     ],
   );
-
+  const columnsToDrop = columnIndexConfig
+    .filter(config => config.hideColumn)
+    .map(config => config.columnIndex);
   const columns = useMemo(
-    () => columnsMeta.map(getColumnConfigs),
-    [columnsMeta, getColumnConfigs],
+    () =>
+      columnsMeta
+        .map(getColumnConfigs)
+        .filter((_, index) => !columnsToDrop.includes(index)),
+    [columnsMeta, getColumnConfigs, columnsToDrop],
   );
 
   const handleServerPaginationChange = useCallback(
@@ -750,7 +896,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
   const { width: widthFromState, height: heightFromState } = tableSize;
 
   return (
-    <Styles>
+    <Styles pinFirstCol={pinFirstCol} pinFirstRow={pinFirstRow}>
       <DataTable<D>
         columns={columns}
         data={data}
@@ -771,6 +917,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         selectPageSize={pageSize !== null && SelectPageSize}
         // not in use in Superset, but needed for unit tests
         sticky={sticky}
+        pinFirstRow={pinFirstRow}
       />
     </Styles>
   );

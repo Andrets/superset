@@ -43,6 +43,7 @@ import { allowCrossDomain as domainShardingEnabled } from 'src/utils/hostNamesCo
 import { updateDataMask } from 'src/dataMask/actions';
 import { waitForAsyncData } from 'src/middleware/asyncEvent';
 import { safeStringify } from 'src/utils/safeStringify';
+import { factsDataApplier } from './factsUtils';
 
 export const CHART_UPDATE_STARTED = 'CHART_UPDATE_STARTED';
 export function chartUpdateStarted(queryController, latestQueryFormData, key) {
@@ -171,6 +172,15 @@ const v1ChartDataRequest = async (
     setDataMask,
     ownState,
   });
+  // fact group
+  // добавляем всторой запос если сипользуем разбиение на сегоменты но не используем группировку по периоду
+  if (formData.useGroups && !formData.group_by_period) {
+    payload.queries[payload.queries.length] = {
+      ...payload.queries[0],
+      group_by_period: true,
+    };
+  }
+  //fact group
 
   // The dashboard id is added to query params for tracking purposes
   const { slice_id: sliceId } = formData;
@@ -196,6 +206,7 @@ const v1ChartDataRequest = async (
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
     parseMethod,
+    useStreaming: formData.useFacts,
   };
 
   return SupersetClient.post(querySettings);
@@ -415,6 +426,7 @@ export function exploreJSON(
       timeout: queryTimeout * 1000,
     };
     if (dashboardId) requestParams.dashboard_id = dashboardId;
+    //const isMixed = formData.viz_type === "mixed_timeseries";
 
     const setDataMask = dataMask => {
       dispatch(updateDataMask(formData.slice_id, dataMask));
@@ -424,19 +436,37 @@ export function exploreJSON(
       formData,
       resultFormat: 'json',
       resultType: 'full',
-      force,
+      force: force, // Boolean(formData.useFacts) ? true : force,
       method: 'POST',
       requestParams,
       ownState,
-    });
+    });         
 
     dispatch(chartUpdateStarted(controller, formData, key));
 
     const [useLegacyApi] = getQuerySettings(formData);
     const chartDataRequestCaught = chartDataRequest
-      .then(({ response, json }) =>
-        handleChartDataResponse(response, json, useLegacyApi),
-      )
+      .then(async ({ response, json }) => {
+        let newJson = json;
+
+        if (Boolean(formData.useFacts)) {
+          newJson = await factsDataApplier(
+            formData,
+            json,
+            getState(),
+            buildV1ChartDataPayload({
+              formData,
+              resultFormat: 'json',
+              resultType: 'full',
+              force,
+              setDataMask,
+              ownState,
+            }),
+          );
+        }
+
+        return handleChartDataResponse(response, newJson, useLegacyApi);
+      })
       .then(queriesResponse => {
         queriesResponse.forEach(resultItem =>
           dispatch(

@@ -17,7 +17,7 @@
  * under the License.
  */
 import React from 'react';
-import { styled, useTheme } from '@superset-ui/core';
+import { styled, useTheme, css } from '@superset-ui/core';
 import { Skeleton, AntdCard } from 'src/components';
 import { Tooltip } from 'src/components/Tooltip';
 import ImageLoader, { BackgroundPosition } from './ImageLoader';
@@ -41,6 +41,9 @@ const StyledCard = styled(AntdCard)`
     }
     .ant-card-meta-detail > div:not(:last-child) {
       margin-bottom: 0;
+    }
+    .ant-tooltip-open {
+      display: block;
     }
     .gradient-container {
       position: relative;
@@ -75,7 +78,7 @@ const TitleContainer = styled.div`
 
   .card-actions {
     margin-left: auto;
-    align-self: flex-end;
+    align-self: flex-start;
     padding-left: ${({ theme }) => theme.gridUnit}px;
     span[role='img'] {
       display: flex;
@@ -90,9 +93,20 @@ const TitleContainer = styled.div`
   }
 `;
 
-const TitleLink = styled.span`
+const TitleLink = styled.span<{ isDashboardCard?: boolean }>`
   overflow: hidden;
   text-overflow: ellipsis;
+
+  ${({ isDashboardCard }) =>
+    isDashboardCard &&
+    css`
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      white-space: break-spaces;
+      height: 50px;
+    `}
+
   & a {
     color: ${({ theme }) => theme.colors.grayscale.dark1} !important;
   }
@@ -164,6 +178,7 @@ interface CardProps {
   cover?: React.ReactNode | null;
   certifiedBy?: string;
   certificationDetails?: string;
+  isDashboardCard?: boolean;
 }
 
 function ListViewCard({
@@ -184,6 +199,7 @@ function ListViewCard({
   cover,
   certifiedBy,
   certificationDetails,
+  isDashboardCard = false,
 }: CardProps) {
   const Link = url && linkComponent ? linkComponent : AnchorLink;
   const theme = useTheme();
@@ -192,26 +208,28 @@ function ListViewCard({
       data-test="styled-card"
       cover={
         cover || (
-          <Cover>
-            <Link to={url!}>
-              <div className="gradient-container">
-                <ImageLoader
-                  src={imgURL || ''}
-                  fallback={imgFallbackURL || ''}
-                  isLoading={loading}
-                  position={imgPosition}
-                />
-              </div>
-            </Link>
-            <CoverFooter className="cover-footer">
-              {!loading && coverLeft && (
-                <CoverFooterLeft>{coverLeft}</CoverFooterLeft>
-              )}
-              {!loading && coverRight && (
-                <CoverFooterRight>{coverRight}</CoverFooterRight>
-              )}
-            </CoverFooter>
-          </Cover>
+          <Tooltip mouseEnterDelay={0.5} title={description}>
+            <Cover>
+              <Link to={url!}>
+                <div className="gradient-container">
+                  <ImageLoader
+                    src={imgURL || ''}
+                    fallback={imgFallbackURL || ''}
+                    isLoading={loading}
+                    position={imgPosition}
+                  />
+                </div>
+              </Link>
+              <CoverFooter className="cover-footer">
+                {!loading && coverLeft && (
+                  <CoverFooterLeft>{coverLeft}</CoverFooterLeft>
+                )}
+                {!loading && coverRight && (
+                  <CoverFooterRight>{coverRight}</CoverFooterRight>
+                )}
+              </CoverFooter>
+            </Cover>
+          </Tooltip>
         )
       }
     >
@@ -256,7 +274,7 @@ function ListViewCard({
               {subtitle || null}
               <div className="titleRow">
                 <Tooltip title={title}>
-                  <TitleLink>
+                  <TitleLink isDashboardCard={isDashboardCard}>
                     {certifiedBy && (
                       <>
                         <CertifiedBadge
@@ -275,7 +293,7 @@ function ListViewCard({
               </div>
             </TitleContainer>
           }
-          description={description}
+          description=""
           avatar={avatar || null}
         />
       )}

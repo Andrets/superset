@@ -36,8 +36,10 @@ const propTypes = {
   onMoveLabel: PropTypes.func,
   onDropLabel: PropTypes.func,
   index: PropTypes.number,
+  label: PropTypes.string,
   type: PropTypes.string,
   multi: PropTypes.bool,
+  formDataName: PropTypes.string,
   datasourceWarningMessage: PropTypes.string,
 };
 
@@ -64,7 +66,9 @@ class AdhocMetricOption extends React.PureComponent {
       onDropLabel,
       index,
       type,
+      label,
       multi,
+      formDataName,
       datasourceWarningMessage,
     } = this.props;
 
@@ -76,11 +80,13 @@ class AdhocMetricOption extends React.PureComponent {
         savedMetricsOptions={savedMetricsOptions}
         savedMetric={savedMetric}
         datasource={datasource}
+        multi={multi}
+        formDataName={formDataName}
       >
         <OptionControlLabel
           savedMetric={savedMetric}
           adhocMetric={adhocMetric}
-          label={adhocMetric.label}
+          label={label}
           onRemove={this.onRemoveMetric}
           onMoveLabel={onMoveLabel}
           onDropLabel={onDropLabel}

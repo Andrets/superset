@@ -140,6 +140,12 @@ const plugins = [
     chunks: [],
     filename: '500.html',
   }),
+  new HtmlWebpackPlugin({
+    template: './src/assets/staticPages/403.html',
+    inject: true,
+    chunks: [],
+    filename: '403.html',
+  }),
 ];
 
 if (!process.env.CI) {

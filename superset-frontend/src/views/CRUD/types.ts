@@ -59,6 +59,8 @@ export interface Dashboard {
   changed_on_utc?: string;
   changed_by: string;
   dashboard_title: string;
+  dashboard_image_url: string;
+  dashboard_description: string;
   slice_name?: string;
   id: number;
   published: boolean;

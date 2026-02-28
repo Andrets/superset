@@ -40,6 +40,7 @@ import { DndItemType } from 'src/explore/components/DndItemType';
 import DndSelectLabel from 'src/explore/components/controls/DndColumnSelectControl/DndSelectLabel';
 import { savedMetricType } from 'src/explore/components/controls/MetricControl/types';
 import { AGGREGATES } from 'src/explore/constants';
+import { useMockColumn } from './hooks/useMockColumn';
 
 const EMPTY_OBJECT = {};
 const DND_ACCEPTED_TYPES = [DndItemType.Column, DndItemType.Metric];
@@ -106,7 +107,7 @@ type ValueType = Metric | AdhocMetric | QueryFormMetric;
 
 const DndMetricSelect = (props: any) => {
   const { onChange, multi, datasource, savedMetrics } = props;
-
+  const { deleteColumns } = useMockColumn();
   const extra = useMemo<{ disallow_adhoc_metrics?: boolean }>(() => {
     let extra = {};
     if (datasource?.extra) {
@@ -222,12 +223,19 @@ const DndMetricSelect = (props: any) => {
       if (!Array.isArray(value)) {
         return;
       }
+      //metric deletion
+      deleteColumns({
+        type: 'metric',
+        column_name: value[index]?.column?.column_name || '',
+        formDataName: props.name || '',
+      });
+
       const valuesCopy = [...value];
       valuesCopy.splice(index, 1);
       setValue(valuesCopy);
       handleChange(valuesCopy);
     },
-    [handleChange, value],
+    [handleChange, value, props.name, deleteColumns],
   );
 
   const moveLabel = useCallback(
@@ -278,6 +286,7 @@ const DndMetricSelect = (props: any) => {
         onDropLabel={handleDropLabel}
         type={`${DndItemType.AdhocMetricOption}_${props.name}_${props.label}`}
         multi={multi}
+        formDataName={props.name}
         datasourceWarningMessage={
           option instanceof AdhocMetric && option.datasourceWarning
             ? t('This metric might be incompatible with current dataset')
@@ -383,6 +392,8 @@ const DndMetricSelect = (props: any) => {
         visible={newMetricPopoverVisible}
         togglePopover={togglePopover}
         closePopover={closePopover}
+        multi={multi}
+        formDataName={props.name}
         isNew
       >
         <div />

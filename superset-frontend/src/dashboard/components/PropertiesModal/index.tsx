@@ -18,7 +18,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { omit } from 'lodash';
-import { Input } from 'src/components/Input';
+import { Input, TextArea } from 'src/components/Input';
 import { FormItem } from 'src/components/Form';
 import jsonStringify from 'json-stringify-pretty-compact';
 import Button from 'src/components/Button';
@@ -51,6 +51,10 @@ import {
   OBJECT_TYPES,
 } from 'src/features/tags/tags';
 import { loadTags } from 'src/components/Tags/utils';
+import { Upload } from 'antd';
+import { UploadChangeParam, UploadFile } from 'antd/lib/upload/interface';
+import Icons from '../../../components/Icons';
+import { getBase64, isImageFromAPI } from './utils';
 
 const StyledFormItem = styled(FormItem)`
   margin-bottom: 0;
@@ -59,6 +63,43 @@ const StyledFormItem = styled(FormItem)`
 const StyledJsonEditor = styled(JsonEditor)`
   border-radius: ${({ theme }) => theme.borderRadius}px;
   border: 1px solid ${({ theme }) => theme.colors.secondary.light2};
+`;
+
+const StyledUpload = styled(Upload)`
+  width: 100%;
+  .ant-upload,
+  .ant-upload-select,
+  .ant-upload-select-picture-card,
+  .ant-upload-list,
+  .ant-upload-list-item,
+  .ant-upload-list-item-info,
+  .ant-upload-list-picture,
+  .ant-upload-list-text {
+    width: 100%;
+  }
+  .ant-upload-list-item {
+    border-radius: ${({ theme }) => theme.borderRadius}px;
+    margin: 0;
+    transition: all 0.3s;
+  }
+  .ant-upload-list-item:hover {
+    border-color: ${({ theme }) => theme.colors.primary.base};
+  }
+  .ant-btn-text:hover {
+    background-color: transparent;
+  }
+`;
+
+const StyledUploadButton = styled(Button)`
+  width: 100%;
+  height: 66px;
+  background-color: transparent;
+  border: 1px solid ${({ theme }) => theme.colors.secondary.light3};
+  color: ${({ theme }) => theme.colors.secondary.light1};
+  :hover {
+    border-color: ${({ theme }) => theme.colors.primary.base};
+    background-color: transparent;
+  }
 `;
 
 type PropertiesModalProps = {
@@ -105,11 +146,13 @@ const PropertiesModal = ({
   const [form] = AntdForm.useForm();
   const [isLoading, setIsLoading] = useState(false);
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
+  const [isUploadAvailable, setIsUploadAvailable] = useState(true);
   const [colorScheme, setColorScheme] = useState(currentColorScheme);
   const [jsonMetadata, setJsonMetadata] = useState('');
   const [dashboardInfo, setDashboardInfo] = useState<DashboardInfo>();
   const [owners, setOwners] = useState<Owners>([]);
   const [roles, setRoles] = useState<Roles>([]);
+  const [uploadFileList, setUploadFileList] = useState<UploadFile<any>[]>([]);
   const saveLabel = onlyApply ? t('Apply') : t('Save');
   const [tags, setTags] = useState<TagType[]>([]);
   const categoricalSchemeRegistry = getCategoricalSchemeRegistry();
@@ -179,6 +222,8 @@ const PropertiesModal = ({
         roles,
         metadata,
         is_managed_externally,
+        dashboard_description,
+        dashboard_image_url,
       } = dashboardData;
       const dashboardInfo = {
         id,
@@ -187,10 +232,27 @@ const PropertiesModal = ({
         certifiedBy: certified_by || '',
         certificationDetails: certification_details || '',
         isManagedExternally: is_managed_externally || false,
+        description: dashboard_description || '',
+        previewImage: dashboard_image_url || null,
       };
 
       form.setFieldsValue(dashboardInfo);
       setDashboardInfo(dashboardInfo);
+      setUploadFileList(
+        dashboard_image_url
+          ? [
+            {
+              uid: '-1',
+              name: 'dashboard_image',
+              status: 'done',
+              url: isImageFromAPI(dashboard_image_url)
+                ? dashboard_image_url
+                : `data:image/jpeg;base64,${dashboard_image_url}`,
+            } as UploadFile<any>,
+          ]
+          : [],
+      );
+      setIsUploadAvailable(!dashboard_image_url);
       setOwners(owners);
       setRoles(roles);
       setColorScheme(metadata.color_scheme);
@@ -344,9 +406,30 @@ const PropertiesModal = ({
     });
   };
 
+  const handleImageChange = async (
+    info: UploadChangeParam<UploadFile<any>>,
+  ) => {
+    if (info?.fileList?.length === 0) {
+      setIsUploadAvailable(true);
+      setUploadFileList([]);
+      form.setFieldsValue({ previewImage: null });
+    } else {
+      setIsUploadAvailable(false);
+      setUploadFileList(info.fileList);
+      const base64String = await getBase64(info.file);
+      form.setFieldsValue({ previewImage: base64String });
+    }
+  };
+
   const onFinish = () => {
-    const { title, slug, certifiedBy, certificationDetails } =
-      form.getFieldsValue();
+    const {
+      title,
+      slug,
+      certifiedBy,
+      certificationDetails,
+      previewImage,
+      description,
+    } = form.getFieldsValue();
     let currentColorScheme = colorScheme;
     let colorNamespace = '';
     let currentJsonMetadata = jsonMetadata;
@@ -436,6 +519,8 @@ const PropertiesModal = ({
       colorNamespace,
       certifiedBy,
       certificationDetails,
+      previewImage,
+      description,
       ...moreOnSubmitProps,
     };
     if (onlyApply) {
@@ -454,6 +539,10 @@ const PropertiesModal = ({
           certified_by: certifiedBy || null,
           certification_details:
             certifiedBy && certificationDetails ? certificationDetails : null,
+          dashboard_description: description || null,
+          ...(!isImageFromAPI(previewImage)
+            ? { dashboard_image: previewImage }
+            : {}),
           ...morePutProps,
         }),
       }).then(() => {
@@ -724,6 +813,44 @@ const PropertiesModal = ({
             </StyledFormItem>
             <p className="help-block">
               {t('Any additional detail to show in the certification tooltip.')}
+            </p>
+          </Col>
+        </Row>
+        <Row>
+          <Col xs={24} md={24}>
+            <h3>{t('Preview')}</h3>
+          </Col>
+        </Row>
+        <Row gutter={16}>
+          <Col xs={24} md={12}>
+            <StyledFormItem label={t('Description')} name="description">
+              <TextArea disabled={isLoading} style={{ height: '66px' }} />
+            </StyledFormItem>
+            <p className="help-block">{t('Dashboard short description.')}</p>
+          </Col>
+          <Col xs={24} md={12}>
+            <StyledFormItem label={t('Dashboard image')} name="previewImage">
+              <StyledUpload
+                listType="picture"
+                accept="image/*"
+                disabled={isLoading}
+                onChange={handleImageChange}
+                beforeUpload={() => false}
+                customRequest={() => {}}
+                maxCount={1}
+                fileList={uploadFileList}
+              >
+                {isUploadAvailable && (
+                  <StyledUploadButton
+                    icon={<Icons.UploadOutlined iconSize="m" />}
+                  >
+                    Upload
+                  </StyledUploadButton>
+                )}
+              </StyledUpload>
+            </StyledFormItem>
+            <p className="help-block">
+              {t('Image to show at dashboard preview.')}
             </p>
           </Col>
         </Row>

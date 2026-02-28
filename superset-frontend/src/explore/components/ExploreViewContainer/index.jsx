@@ -70,6 +70,7 @@ import SaveModal from '../SaveModal';
 import DataSourcePanel from '../DatasourcePanel';
 import ConnectedExploreChartHeader from '../ExploreChartHeader';
 import ExploreContainer from '../ExploreContainer';
+import { mockColsApplier } from 'src/dashboard/components/nativeFilters/SelectorsBar/SwapsModal/SwapsSelector';
 
 const propTypes = {
   ...ExploreChartPanel.propTypes,
@@ -726,7 +727,13 @@ function mapStateToProps(state) {
   const fieldsToOmit = hasQueryMode
     ? retainQueryModeRequirements(hiddenFormData)
     : Object.keys(hiddenFormData ?? {});
-  const form_data = omit(getFormDataFromControls(controls), fieldsToOmit);
+  let form_data = omit(getFormDataFromControls(controls), fieldsToOmit);
+
+  if (Array.isArray(explore.form_data?.mockCols)) {
+    // form_data = { ...form_data, mockCols: explore.form_data?.mockCols };
+    form_data = mockColsApplier(form_data, explore.form_data?.mockCols);
+  }
+
   const slice_id = form_data.slice_id ?? slice?.slice_id ?? 0; // 0 - unsaved chart
   form_data.extra_form_data = mergeExtraFormData(
     { ...form_data.extra_form_data },

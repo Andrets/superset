@@ -16,8 +16,22 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { t } from '@superset-ui/core';
-import { ControlPanelSectionConfig, ControlSetRow } from '../types';
+import {
+  QueryFormColumn,
+  QueryFormMetric,
+  ensureIsArray,
+  getColumnLabel,
+  getMetricLabel,
+  t,
+} from '@superset-ui/core';
+import {
+  ControlPanelSectionConfig,
+  ControlPanelState,
+  ControlSetRow,
+  ControlState,
+  ControlStateMapping,
+  isDataset,
+} from '../types';
 import {
   contributionModeControl,
   xAxisForceCategoricalControl,
@@ -26,6 +40,7 @@ import {
   xAxisSortSeriesAscendingControl,
   xAxisSortSeriesControl,
 } from '../shared-controls';
+import { isTemporalColumn } from '../utils';
 
 const controlsWithoutXAxis: ControlSetRow[] = [
   ['metrics'],
@@ -60,3 +75,96 @@ export const echartsTimeSeriesQueryWithXAxisSort: ControlPanelSectionConfig = {
     ...controlsWithoutXAxis,
   ],
 };
+
+export const echartsTimeSeriesQueryWithXAxisSortAndMultiSort: ControlPanelSectionConfig =
+  {
+    label: t('Query'),
+    expanded: true,
+    controlSetRows: [
+      ['x_axis'],
+      ['time_grain_sqla'],
+      [xAxisForceCategoricalControl],
+      [
+        {
+          name: 'x_axis_sort',
+          config: {
+            type: 'XAxisSortControl',
+            label: (state: ControlPanelState) =>
+              state.form_data?.orientation === 'horizontal'
+                ? t('Y-Axis Sort By')
+                : t('X-Axis Sort By'),
+            description: t('Decides which column to sort the base axis by.'),
+            shouldMapStateToProps: () => true,
+            mapStateToProps: (
+              state: ControlPanelState,
+              controlState: ControlState,
+            ) => {
+              const { controls, datasource } = state;
+
+              const isGrouped = !!ensureIsArray(controls?.groupby?.value)
+                .length;
+              const dataset = isDataset(datasource) ? datasource : undefined;
+              const columns = [
+                controls?.x_axis?.value as QueryFormColumn,
+              ].filter(Boolean);
+              const metrics = [
+                ...ensureIsArray(controls?.metrics?.value as QueryFormMetric),
+                controls?.timeseries_limit_metric?.value as QueryFormMetric,
+              ].filter(Boolean);
+              const metricLabels = [...new Set(metrics.map(getMetricLabel))];
+              const options = [
+                ...columns.map(column => {
+                  const value = getColumnLabel(column);
+                  return {
+                    value,
+                    label: dataset?.verbose_map?.[value] || value,
+                  };
+                }),
+                ...(isGrouped
+                  ? []
+                  : metricLabels.map(value => ({
+                      value,
+                      label: dataset?.verbose_map?.[value] || value,
+                    }))),
+                {
+                  value: 'selectors_sort',
+                  label: t('Selectors sort'),
+                },
+              ];
+
+              const shouldReset = !(
+                typeof controlState.value === 'string' &&
+                options
+                  .map(option => option.value)
+                  .includes(controlState.value) &&
+                !isTemporalColumn(
+                  getColumnLabel(controls?.x_axis?.value as QueryFormColumn),
+                  controls?.datasource?.datasource,
+                )
+              );
+
+              return {
+                shouldReset,
+                options,
+              };
+            },
+            visibility: ({ controls }: { controls: ControlStateMapping }) =>
+              true,
+          },
+        },
+      ],
+      [
+        {
+          ...xAxisSortAscControl,
+          config: {
+            ...xAxisSortAscControl.config,
+            visibility: ({ controls }: { controls: ControlStateMapping }) =>
+              true,
+          },
+        },
+      ],
+      // [xAxisSortSeriesControl],
+      // [xAxisSortSeriesAscendingControl],
+      ...controlsWithoutXAxis,
+    ],
+  };
