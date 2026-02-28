@@ -34,12 +34,15 @@ from superset.utils.core import (
     get_time_filter_status,
 )
 
+import logging
+
 if TYPE_CHECKING:
     from superset.common.query_context import QueryContext
     from superset.common.query_object import QueryObject
 
 config = app.config
 
+logger = logging.getLogger(__name__)
 
 def _get_datasource(
     query_context: QueryContext, query_obj: QueryObject
@@ -109,6 +112,7 @@ def _get_full(
         payload["coltypes"] = extract_dataframe_dtypes(df, datasource)
         payload["data"] = query_context.get_data(df)
         payload["result_format"] = query_context.result_format
+
     del payload["df"]
 
     applied_time_columns, rejected_time_columns = get_time_filter_status(
@@ -138,6 +142,7 @@ def _get_full(
             "rowcount": payload.get("rowcount"),
             "sql_rowcount": payload.get("sql_rowcount"),
         }
+
     return payload
 
 

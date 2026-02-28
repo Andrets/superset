@@ -23,6 +23,8 @@ from marshmallow.validate import Length, ValidationError
 
 from superset import security_manager
 from superset.exceptions import SupersetException
+from superset.extensions import db
+from superset.korus_plugin import custom_models as km
 from superset.tags.models import TagType
 from superset.utils import core as utils
 
@@ -106,6 +108,8 @@ def validate_json_metadata(value: Union[bytes, bytearray, str]) -> None:
 
 
 class DashboardJSONMetadataSchema(Schema):
+    # selector_configuration is for dashboard selectors
+    selector_configuration = fields.List(fields.Dict(), allow_none=True)
     # native_filter_configuration is for dashboard-native filters
     native_filter_configuration = fields.List(fields.Dict(), allow_none=True)
     # chart_configuration for now keeps data about cross-filter scoping for charts
@@ -126,6 +130,7 @@ class DashboardJSONMetadataSchema(Schema):
     color_namespace = fields.Str(allow_none=True)
     positions = fields.Dict(allow_none=True)
     label_colors = fields.Dict()
+    thumbnail_override = fields.Str()
     shared_label_colors = fields.Dict()
     color_scheme_domain = fields.List(fields.Str())
     cross_filters_enabled = fields.Boolean(dump_default=True)
@@ -196,6 +201,8 @@ class DashboardGetResponseSchema(Schema):
     tags = fields.Nested(TagSchema, many=True)
     changed_on_humanized = fields.String(data_key="changed_on_delta_humanized")
     is_managed_externally = fields.Boolean(allow_none=True, dump_default=False)
+    dashboard_description = fields.String(allow_none=True)
+    dashboard_image_url = fields.String(allow_none=True)
 
     # pylint: disable=unused-argument
     @post_dump()
@@ -204,6 +211,27 @@ class DashboardGetResponseSchema(Schema):
             del serialized["owners"]
             del serialized["changed_by_name"]
             del serialized["changed_by"]
+        
+        # Загружаем описание и URL картинки дашборда из extra_meta.dashboard_description
+        dashboard_id = serialized.get("id")
+        
+        if dashboard_id:
+            desc_record = (
+                db.session.query(km.DashboardDescription)
+                .filter(km.DashboardDescription.id_dashboard == dashboard_id)
+                .first()
+            )
+            if desc_record:
+                serialized["dashboard_description"] = desc_record.description
+                # URL картинки (если она есть)
+                if desc_record.image:
+                    serialized["dashboard_image_url"] = f"/api/v1/dashboard/{dashboard_id}/custom_image/"
+                else:
+                    serialized["dashboard_image_url"] = None
+            else:
+                serialized["dashboard_description"] = None
+                serialized["dashboard_image_url"] = None
+        
         return serialized
 
 
@@ -365,6 +393,16 @@ class DashboardPutSchema(BaseDashboardSchema):
     )
     is_managed_externally = fields.Boolean(allow_none=True, dump_default=False)
     external_url = fields.String(allow_none=True)
+    dashboard_description = fields.String(
+        metadata={"description": "Dashboard description text"}, allow_none=True
+    )
+    dashboard_image = fields.String(
+        metadata={
+            "description": "Dashboard image in base64 format (PNG, JPEG, GIF). Max size: 1 MB in base64."
+        },
+        allow_none=True,
+        validate=lambda x: x is None or len(x) <= 1_048_576,  # 1 MB лимит
+    )
 
 
 class ChartFavStarResponseResult(Schema):

@@ -794,7 +794,7 @@ class Superset(BaseSupersetView):
             dashboard.raise_for_access()
         except SupersetSecurityException as ex:
             return redirect_with_flash(
-                url="/dashboard/list/",
+                url="/superset/welcome/",
                 message=utils.error_msg_from_exception(ex),
                 category="danger",
             )
@@ -834,10 +834,10 @@ class Superset(BaseSupersetView):
             value = GetDashboardPermalinkCommand(key).run()
         except DashboardPermalinkGetFailedError as ex:
             flash(__("Error: %(msg)s", msg=ex.message), "danger")
-            return redirect("/dashboard/list/")
+            return redirect("/superset/welcome/")
         except DashboardAccessDeniedError as ex:
             flash(__("Error: %(msg)s", msg=ex.message), "danger")
-            return redirect("/dashboard/list/")
+            return redirect("/superset/welcome/")
         if not value:
             return json_error_response(_("permalink state not found"), status=404)
         dashboard_id, state = value["dashboardId"], value.get("state", {})
@@ -891,7 +891,7 @@ class Superset(BaseSupersetView):
     @app.errorhandler(500)
     def show_traceback(self) -> FlaskResponse:
         return (
-            render_template("superset/traceback.html", error_msg=get_error_msg()),
+            render_template("assets/staticPages/500.html", error_msg=get_error_msg()),
             500,
         )
 
@@ -899,6 +899,11 @@ class Superset(BaseSupersetView):
     @expose("/welcome/")
     def welcome(self) -> FlaskResponse:
         """Personalized welcome page"""
+        # from flask_login import login_user  # Uncomment for local run
+        # with app.app_context():
+        #     g.user = security_manager.find_user('admin')
+        #     login_user(g.user, remember=False)
+        # print(g.user, utils.get_user_id())
         if not g.user or not get_user_id():
             if conf["PUBLIC_ROLE_LIKE"]:
                 return self.render_template("superset/public_welcome.html")
@@ -930,3 +935,10 @@ class Superset(BaseSupersetView):
     @deprecated(new_target="/sqllab/history")
     def sqllab_history(self) -> FlaskResponse:
         return redirect("/sqllab/history")
+
+
+#     @app.before_request
+#     def before_request():
+#         user = getattr(g, "user", None)
+#         if user and not user.is_anonymous and len(user.roles) == 0:
+#             return Response(render_template("assets/staticPages/403.html"), mimetype="text/html", status=403)

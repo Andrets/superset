@@ -21,106 +21,98 @@ import builtins
 import dataclasses
 import json
 import logging
+import os
 import re
+import uuid
 from collections import defaultdict
 from collections.abc import Hashable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from json.decoder import JSONDecodeError
-from typing import Any, Callable, cast
+from typing import Any, Callable, Optional, cast
 
 import dateutil.parser
 import numpy as np
 import pandas as pd
 import sqlalchemy as sa
 import sqlparse
-from flask import escape, Markup
+from flask import Markup, escape
 from flask_appbuilder import Model
 from flask_appbuilder.security.sqla.models import User
-from flask_babel import gettext as __, lazy_gettext as _
+from flask_babel import gettext as __
+from flask_babel import lazy_gettext as _
 from jinja2.exceptions import TemplateError
-from sqlalchemy import (
-    and_,
-    Boolean,
-    Column,
-    DateTime,
-    Enum,
-    ForeignKey,
-    inspect,
-    Integer,
-    or_,
-    String,
-    Table,
-    Text,
-    update,
-)
+from sqlalchemy import (Boolean, Column, DateTime, Enum, ForeignKey, Integer,
+                        String, Table, Text, and_, bindparam, case)
+from sqlalchemy import column
+from sqlalchemy import (inspect, literal, literal_column, or_, select,
+                        text, update)
 from sqlalchemy.engine.base import Connection
 from sqlalchemy.ext.declarative import declared_attr
 from sqlalchemy.ext.hybrid import hybrid_property
-from sqlalchemy.orm import (
-    backref,
-    foreign,
-    Mapped,
-    Query,
-    reconstructor,
-    relationship,
-    RelationshipProperty,
-)
+from sqlalchemy.orm import (Mapped, Query, RelationshipProperty, backref,
+                            foreign, reconstructor, relationship)
 from sqlalchemy.orm.mapper import Mapper
 from sqlalchemy.schema import UniqueConstraint
-from sqlalchemy.sql import column, ColumnElement, literal_column, table
+from sqlalchemy.sql import ColumnElement, column, literal_column, table
 from sqlalchemy.sql.elements import ColumnClause, TextClause
 from sqlalchemy.sql.expression import Label, TextAsFrom
 from sqlalchemy.sql.selectable import Alias, TableClause
-
 from superset import app, db, is_feature_enabled, security_manager
+from superset.bi_facts.services.bi_fact_repository import BiFactRepository
+from superset.bi_facts.services.base_fact_resolver import BaseFactResolver
 from superset.commands.dataset.exceptions import DatasetNotFoundError
 from superset.common.db_query_status import QueryStatus
-from superset.connectors.sqla.utils import (
-    get_columns_description,
-    get_physical_table_metadata,
-    get_virtual_table_metadata,
-)
-from superset.constants import EMPTY_STRING, NULL_STRING
+from superset.connectors.sqla.utils import (get_columns_description,
+                                            get_physical_table_metadata,
+                                            get_virtual_table_metadata)
+
+from superset.constants import (CHART_PREVIEW_DATA,
+                                COLUMN_MAPPING, COM_ID_COLUMN,
+                                COMPARISON_PERIOD_TYPES, DATASOURCE_TYPE,
+                                EMPTY_STRING, EXT_CODE_COLUMN, FULLDESC_COLUMN,
+                                FULLDESC_SPLITTED_COLUMN, JSON_PREFIX,
+                                LABEL_TRANSFORMATION_RULES, MARKET_COLUMN,
+                                NO_SELECTOR, NULL_STRING, PER_TAG_COLUMN,
+                                PERIOD_COLUMN_NAME, PERIOD_MAPPING_SELECTOR,
+                                PROD_HIER_LEVEL_COLUMN, PROD_LEVEL_COLUMN,
+                                PROD_LEVEL_NAME_COLUMN, PROD_NAME_COLUMN,
+                                PRODUCT_COLUMN, SELECTOR_DATASOURCES,
+                                SELECTOR_KEYS, SOURCE_DATA_COLUMN,
+                                SQL_RULE_COLUMN, TEMP_TABLE_BATCH_SIZE,
+                                TEMP_TABLE_THRESHOLD, VALID_AGG_FUNCTIONS,
+                                VIRTUAL_TABLE_PERIOD_TYPE_COLUMN,
+                                VIRTUAL_TABLE_PERIOD_TYPE_COMPARISON,
+                                VIRTUAL_TABLE_PERIOD_TYPE_CURRENT,
+                                VIRTUAL_TABLE_PERIOD_TYPE_UNKNOWN,
+                                WHERE_FILTER_CONDITIONS, SelectorKeys, ALIAS_COLUMNS_FACTS)
 from superset.db_engine_specs.base import BaseEngineSpec, TimestampExpression
-from superset.exceptions import (
-    ColumnNotFoundException,
-    DatasetInvalidPermissionEvaluationException,
-    QueryClauseValidationException,
-    QueryObjectValidationError,
-    SupersetGenericDBErrorException,
-    SupersetSecurityException,
-)
-from superset.jinja_context import (
-    BaseTemplateProcessor,
-    ExtraCache,
-    get_template_processor,
-)
+from superset.exceptions import (ColumnNotFoundException,
+                                 DatasetInvalidPermissionEvaluationException,
+                                 QueryClauseValidationException,
+                                 QueryObjectValidationError,
+                                 SupersetGenericDBErrorException,
+                                 SupersetSecurityException)
+from superset.jinja_context import (BaseTemplateProcessor, ExtraCache,
+                                    get_template_processor)
+from superset.korus_plugin.custom_models import BiFactList
 from superset.models.annotations import Annotation
 from superset.models.core import Database
-from superset.models.helpers import (
-    AuditMixinNullable,
-    CertificationMixin,
-    ExploreMixin,
-    ImportExportMixin,
-    QueryResult,
-    QueryStringExtended,
-    validate_adhoc_subquery,
-)
+from superset.models.helpers import (AuditMixinNullable, CertificationMixin,
+                                     ExploreMixin, ImportExportMixin,
+                                     QueryResult, QueryStringExtended,
+                                     validate_adhoc_subquery)
 from superset.models.slice import Slice
 from superset.sql_parse import ParsedQuery, sanitize_clause
-from superset.superset_typing import (
-    AdhocColumn,
-    AdhocMetric,
-    FilterValue,
-    FilterValues,
-    Metric,
-    QueryObjectDict,
-    ResultSetColumnType,
-)
+from superset.superset_typing import (AdhocColumn, AdhocMetric, FilterValue,
+                                      FilterValues, Metric, QueryObjectDict,
+                                      ResultSetColumnType)
 from superset.utils import core as utils
 from superset.utils.backports import StrEnum
-from superset.utils.core import GenericDataType, MediumText
+from superset.utils.core import (DatasourceType, GenericDataType, MediumText,
+                                 SelectorValues, error_msg_from_exception,
+                                 flatten_and_unique, get_dataset_by_name,
+                                 is_adhoc_column, json_dumps_w_dates)
 
 config = app.config
 metadata = Model.metadata  # pylint: disable=no-member
@@ -142,9 +134,6 @@ class MetadataResult:
     added: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
     modified: list[str] = field(default_factory=list)
-
-
-logger = logging.getLogger(__name__)
 
 METRIC_FORM_DATA_PARAMS = [
     "metric",
@@ -173,6 +162,7 @@ COLUMN_FORM_DATA_PARAMS = [
 class DatasourceKind(StrEnum):
     VIRTUAL = "virtual"
     PHYSICAL = "physical"
+    JSON = "json"
 
 
 class BaseDatasource(
@@ -224,6 +214,8 @@ class BaseDatasource(
 
     @property
     def kind(self) -> DatasourceKind:
+        if self.sql and self.sql.strip().startswith(JSON_PREFIX):
+            return DatasourceKind.JSON
         return DatasourceKind.VIRTUAL if self.sql else DatasourceKind.PHYSICAL
 
     @property
@@ -742,7 +734,7 @@ class AnnotationDatasource(BaseDatasource):
             df = pd.DataFrame()
             status = QueryStatus.FAILED
             logger.exception(ex)
-            error_message = utils.error_msg_from_exception(ex)
+            error_message = error_msg_from_exception(ex)
         return QueryResult(
             status=status,
             df=df,
@@ -779,7 +771,7 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
     python_date_format = Column(String(255))
     extra = Column(Text)
 
-    table: Mapped[SqlaTable] = relationship(
+    table: Mapped["SqlaTable"] = relationship(
         "SqlaTable",
         back_populates="columns",
     )
@@ -989,7 +981,7 @@ class SqlMetric(AuditMixinNullable, ImportExportMixin, CertificationMixin, Model
     expression = Column(MediumText(), nullable=False)
     extra = Column(Text)
 
-    table: Mapped[SqlaTable] = relationship(
+    table: Mapped["SqlaTable"] = relationship(
         "SqlaTable",
         back_populates="metrics",
     )
@@ -1183,6 +1175,62 @@ class SqlaTable(
         "MIN": sa.func.MIN,
         "MAX": sa.func.MAX,
     }
+
+    _facts_mapping_cache: dict[str, dict] = {}
+    _current_facts_mapping: dict[int, list[dict]] = {}
+    _base_fact_codes_cache: list[str] = []
+
+    @classmethod
+    def get_base_fact_codes(cls) -> list[str]:
+        """Retrieve cached base fact external code identifiers.
+
+        Returns:
+            list[str]: Cached list of base fact external codes.
+        """
+        if not cls._base_fact_codes_cache:
+            base_facts = BiFactRepository().get_base_facts_with_aggregation()
+            cls._base_fact_codes_cache = [fact.ext_code for fact in base_facts]
+
+        return cls._base_fact_codes_cache
+
+    @property
+    def base_fact_codes(self) -> list[str]:
+        return self.get_base_fact_codes()
+
+    @staticmethod
+    def _merge_facts_mappings(
+        existing_mapping: Optional[list[dict[str, Any]]],
+        new_mapping: Optional[list[dict[str, Any]]],
+    ) -> list[dict[str, Any]]:
+        """Merge two lists of fact mappings keeping the latest formula per fact."""
+
+        combined: list[dict[str, Any]] = []
+        index_by_name: dict[str, int] = {}
+
+        for mapping in existing_mapping or []:
+            fact_name = mapping.get("fact_name")
+            combined.append(mapping)
+            if fact_name is not None:
+                index_by_name[fact_name] = len(combined) - 1
+
+        for mapping in new_mapping or []:
+            fact_name = mapping.get("fact_name")
+            if fact_name is not None and fact_name in index_by_name:
+                combined[index_by_name[fact_name]] = mapping
+            else:
+                combined.append(mapping)
+                if fact_name is not None:
+                    index_by_name[fact_name] = len(combined) - 1
+
+        return combined
+
+    def reset_facts_mapping_state(self) -> None:
+        """Reset per-request caches that collect fact mappings."""
+
+        self._facts_mapping = []
+
+        if self.id is not None:
+            type(self)._current_facts_mapping[self.id] = []
 
     def __repr__(self) -> str:  # pylint: disable=invalid-repr-returned
         return self.name
@@ -1418,6 +1466,68 @@ class SqlaTable(
         query_obj: QueryObjectDict,
         mutate: bool = True,
     ) -> QueryStringExtended:
+        # применение кастомной логики создания sql запроса для json датасета. JSON_DATASET
+        if self.is_json_dataset: # проверяем, является ли датасет json датасетом
+            from superset import db
+
+            # строим формулы для фактов
+            selected_metrics = query_obj.get("metrics", [])
+            facts_mapping = self.get_facts_mapping_for_metrics(selected_metrics)
+            
+            if facts_mapping:
+                merged_mapping = self._merge_facts_mappings(
+                    getattr(self, "_facts_mapping", []),
+                    facts_mapping,
+                )
+                self._facts_mapping = merged_mapping
+                if self.id is not None:
+                    type(self)._current_facts_mapping[self.id] = merged_mapping
+            elif not hasattr(self, "_facts_mapping"):
+                self._facts_mapping = []
+                if self.id is not None:
+                    type(self)._current_facts_mapping[self.id] = []
+
+            # генерируем кастомныйsql из query_obj
+            custom_sql = self._generate_json_dataset_sql(query_obj) # создаем sql из query_obj
+            
+            # при флаге new_json=True добавляем базовые факты
+            new_json_flag = self.json_structure.get("new_json", False) == "True"
+            
+            # сохраяем json_dataset 
+            original_sql = self.sql
+
+            # перезаписываем query_obj, удаляя selectors
+            json_query_obj = self._prepare_json_query_obj(query_obj)
+
+            with db.session.no_autoflush:
+                # используем наш сгенерированный custom_sql как sql виртуального датасета
+                # временно перезаписываем sql
+                self.sql = custom_sql
+                try:
+                    # используем привычный пайплайн обработки виртуальных датасетов
+                    sqlaq = self.get_sqla_query(**json_query_obj)
+                    sql = self.database.compile_sqla_query(sqlaq.sqla_query)
+                    sql = self._apply_cte(sql, sqlaq.cte)
+                except Exception as ex:
+                    from superset.exceptions import QueryObjectValidationError
+                    raise QueryObjectValidationError(f"JSON dataset SQL generation failed: {str(ex)}") from ex
+                finally:
+                    # всегда возвращаем поле sql в json dataset обратно в исходное состояние
+                    self.sql = original_sql
+
+            if mutate:
+                sql = sqlparse.format(sql, reindent=True)
+                sql = self.mutate_query_from_config(sql)
+
+            return QueryStringExtended(
+                applied_template_filters=sqlaq.applied_template_filters,
+                applied_filter_columns=sqlaq.applied_filter_columns,
+                rejected_filter_columns=sqlaq.rejected_filter_columns,
+                labels_expected=sqlaq.labels_expected,
+                prequeries=sqlaq.prequeries,
+                sql=sql,
+                )
+
         sqlaq = self.get_sqla_query(**query_obj)
         sql = self.database.compile_sqla_query(sqlaq.sqla_query)
         sql = self._apply_cte(sql, sqlaq.cte)
@@ -1433,6 +1543,95 @@ class SqlaTable(
             sql=sql,
         )
 
+    def _prepare_json_query_obj(self, query_obj: QueryObjectDict) -> QueryObjectDict:
+        """
+        Rewrite query_obj to remove selectors and add base facts and columns
+        """
+
+        # перезаписываем query_obj, удаляя selectors
+        json_query_obj = query_obj.copy()
+        json_query_obj['selectors'] = []
+
+        base_fact_names = getattr(self, '_base_fact_columns', [])
+        if base_fact_names:
+            base_fact_metrics = []
+            for fact_name in base_fact_names:
+                base_fact_metrics.append({
+                    "expressionType": "SQL",
+                    "sqlExpression": f"SUM({fact_name})",
+                    "label": fact_name,
+                    "hasCustomLabel": True,
+                    "aggregate": "SUM"
+                })
+
+            # добавляем базовые факты в query_obj
+            existing_metrics = json_query_obj.get('metrics', [])
+            json_query_obj['metrics'] = base_fact_metrics + existing_metrics
+
+        # _columns_data_names - колонки из json датасета: json_structure.get('Columns', [])
+        columns_data_names = getattr(self, '_columns_data_names', [])
+        if columns_data_names:
+            # колонки, выбранные в чарте
+            existing_columns = json_query_obj.get('columns', [])         
+            
+            for col_name in columns_data_names:
+                if col_name not in existing_columns:
+                    existing_columns.append(col_name)
+            json_query_obj['columns'] = existing_columns
+
+        return json_query_obj
+    
+    @classmethod
+    def get_facts_mapping_for_metrics(cls, selected_metrics: list) -> list[dict]: #JSON_DATASET
+        """Get fact formulas with class-level caching"""
+                
+        if not selected_metrics:
+            return []
+
+        metric_names = []
+        for fact in selected_metrics:
+            column_name = fact.get("column", {}).get("column_name")
+            if column_name:
+                metric_names.append(column_name)
+        
+        if not metric_names:
+            return []
+        
+        cache_key = "|".join(sorted(metric_names))
+
+        # возвращаем формулы для фактов из кеша
+        if cache_key in cls._facts_mapping_cache:
+            return cls._facts_mapping_cache[cache_key]
+
+        repo = BiFactRepository()
+        fact_formulas_list = repo.get_facts_formulas_by_ext_codes(metric_names)
+
+        facts_mapping = []
+
+        for fact in fact_formulas_list:
+            formula = fact.calc_rule_sql_parsed if fact else None
+            facts_mapping.append({
+                "fact_name": fact.ext_code,
+                "fact_formula": formula
+            })
+
+        # сохраняем формулы для фактов в кеш
+        cls._facts_mapping_cache[cache_key] = facts_mapping
+        return facts_mapping
+    
+    @classmethod
+    def clear_facts_mapping_cache(cls): #JSON_DATASET
+        """Clear cache when facts are updated"""
+        cls._facts_mapping_cache.clear()
+        cls._current_facts_mapping.clear()
+        cls._base_fact_codes_cache = []
+
+        session_identity_map = getattr(db.session, "identity_map", {})
+        for instance in session_identity_map.values():
+            if isinstance(instance, cls):
+                if hasattr(instance, "_facts_mapping"):
+                    instance._facts_mapping = []
+    
     def get_query_str(self, query_obj: QueryObjectDict) -> str:
         query_str_ext = self.get_query_str_extended(query_obj)
         all_queries = query_str_ext.prequeries + [query_str_ext.sql]
@@ -1492,7 +1691,10 @@ class SqlaTable(
                         msg=ex.message,
                     )
                 ) from ex
-        sql = sqlparse.format(sql.strip("\t\r\n; "), strip_comments=True)
+
+        # убрать форматирование sql только для json датасета
+        if not self.is_json_dataset:
+            sql = sqlparse.format(sql.strip("\t\r\n; "), strip_comments=True)
         if not sql:
             raise QueryObjectValidationError(_("Virtual dataset query cannot be empty"))
         if len(sqlparse.split(sql)) > 1:
@@ -1758,8 +1960,42 @@ class SqlaTable(
 
     def query(self, query_obj: QueryObjectDict) -> QueryResult:
         qry_start_dttm = datetime.now()
-        query_str_ext = self.get_query_str_extended(query_obj)
-        sql = query_str_ext.sql
+        from superset import utils
+
+        if self.is_json_dataset:
+            if not hasattr(self, '_virtual_table_data') or len(getattr(self, '_virtual_table_data', [])) == 0:
+                self._period_list = []
+                self._comparison_period_list = []
+                self._period_type_annotation_flags = []
+            elif not hasattr(self, '_period_list'):
+                self._period_list = []
+            if not hasattr(self, '_comparison_period_list'):
+                self._comparison_period_list = []
+            if not hasattr(self, '_period_type_annotation_flags'):
+                self._period_type_annotation_flags = []
+        
+        # Создаем сессию для временных таблиц заранее, если это JSON датасет
+        # Сессия будет использоваться для создания таблиц, выполнения SQL и удаления
+        conn_context = None
+        conn = None
+        cursor = None
+        
+        if self.is_json_dataset:
+            conn_context = self.database.get_raw_connection(schema=self.schema)
+            conn = conn_context.__enter__()
+            cursor = conn.cursor()
+        
+        try:
+            query_str_ext = self.get_query_str_extended(query_obj, mutate=False)
+            sql = query_str_ext.sql
+        except Exception:
+            # Закрываем соединение при ошибке
+            if conn_context is not None:
+                try:
+                    conn_context.__exit__(None, None, None)
+                except Exception:
+                    pass
+            raise
         status = QueryStatus.SUCCESS
         errors = None
         error_message = None
@@ -1779,6 +2015,7 @@ class SqlaTable(
             :return: Mutated DataFrame
             """
             labels_expected = query_str_ext.labels_expected
+
             if df is not None and not df.empty:
                 if len(df.columns) < len(labels_expected):
                     raise QueryObjectValidationError(
@@ -1786,11 +2023,73 @@ class SqlaTable(
                     )
                 if len(df.columns) > len(labels_expected):
                     df = df.iloc[:, 0 : len(labels_expected)]
+                
                 df.columns = labels_expected
+        
             return df
 
+        # Получаем информацию о временных таблицах, если есть
+        temp_tables_info = getattr(self, '_temp_tables_info', {})
+        temp_tables_created = []
+        
         try:
-            df = self.database.get_df(sql, self.schema, mutator=assign_column_label)
+            # Если есть временные таблицы, создаем их в той же сессии перед выполнением SQL
+            if temp_tables_info and self.is_json_dataset and conn is not None and cursor is not None:
+                # Создаем временные таблицы и заполняем их данными
+                for table_name, table_info in temp_tables_info.items():
+                    values = table_info.get('values', [])
+                    if not values:
+                        continue
+                    
+                    # Создаем временную таблицу (TEMPORARY TABLE автоматически удаляется при закрытии сессии)
+                    create_sql = f"CREATE TEMPORARY TABLE {table_name} (value String) ENGINE = Memory"
+                    self.db_engine_spec.execute(cursor, create_sql)
+                    cursor.fetchall()
+                    temp_tables_created.append(table_name)
+                    
+                    # Вставляем значения батчами
+                    offset = 0
+                    while offset < len(values):
+                        chunk = values[offset:offset + TEMP_TABLE_BATCH_SIZE]
+                        values_str = ', '.join([f"('{str(v).replace(chr(39), chr(39)+chr(39))}')" for v in chunk])
+                        insert_sql = f"INSERT INTO {table_name} (value) VALUES {values_str}"
+                        self.db_engine_spec.execute(cursor, insert_sql)
+                        cursor.fetchall()
+                        offset += TEMP_TABLE_BATCH_SIZE
+                
+                # Выполняем основной SQL запрос в той же сессии
+                # Разбиваем SQL на отдельные запросы если нужно
+                sqls = self.db_engine_spec.parse_sql(sql)
+                for sql_ in sqls[:-1]:
+                    self.db_engine_spec.execute(cursor, sql_)
+                    cursor.fetchall()
+                
+                # Выполняем последний запрос и получаем данные
+                self.db_engine_spec.execute(cursor, sqls[-1])
+                data = self.db_engine_spec.fetch_data(cursor)
+                from superset.connectors.sqla.utils import SupersetResultSet
+                result_set = SupersetResultSet(data, cursor.description, self.db_engine_spec)
+                df = result_set.to_pandas_df()
+                
+                # Применяем mutator если есть
+                if assign_column_label:
+                    df = assign_column_label(df)
+                
+                # Обработка типов данных как в get_df
+                import numpy
+                def needs_conversion(df_series: pd.Series) -> bool:
+                    return (
+                        not df_series.empty
+                        and isinstance(df_series, pd.Series)
+                        and isinstance(df_series[0], (list, dict))
+                    )
+                for col, coltype in df.dtypes.to_dict().items():
+                    if coltype == numpy.object_ and needs_conversion(df[col]):
+                        df[col] = df[col].apply(json_dumps_w_dates)
+            else:
+                # Обычное выполнение без временных таблиц
+                df = self.database.get_df(sql, self.schema, mutator=assign_column_label)
+
         except Exception as ex:  # pylint: disable=broad-except
             df = pd.DataFrame()
             status = QueryStatus.FAILED
@@ -1801,8 +2100,76 @@ class SqlaTable(
             errors = [
                 dataclasses.asdict(error) for error in db_engine_spec.extract_errors(ex)
             ]
-            error_message = utils.error_msg_from_exception(ex)
+            error_message = error_msg_from_exception(ex)
+        finally:
+            # TEMPORARY TABLE автоматически удаляется при закрытии сессии,
+            # но явное удаление гарантирует очистку даже при ошибках
+            if temp_tables_created and cursor is not None:
+                try:
+                    for table_name in temp_tables_created:
+                        try:
+                            drop_sql = f"DROP TABLE IF EXISTS {table_name}"
+                            self.db_engine_spec.execute(cursor, drop_sql)
+                            cursor.fetchall()
+                        except Exception as cleanup_ex:
+                            logger.warning("Cleanup of temp table %s failed: %s", table_name, cleanup_ex)
+                except Exception as cleanup_ex:
+                    logger.warning("Failed to cleanup temp tables: %s", cleanup_ex)
+            
+            # Закрываем соединение (TEMPORARY TABLE автоматически удалится при закрытии сессии)
+            if conn_context is not None:
+                try:
+                    conn_context.__exit__(None, None, None)
+                except Exception:
+                    pass
+            
+            # Очищаем информацию о временных таблицах
+            if hasattr(self, '_temp_tables_info'):
+                delattr(self, '_temp_tables_info')
 
+        # сохраняем df до post-processing для передачи фронту
+        if self.is_json_dataset:
+            new_json_flag = str(self.json_structure.get("new_json", False)).lower() == "true"
+            if new_json_flag and df is not None and not df.empty:
+                # инициализируем _virtual_table_data и _virtual_table_colnames, если они не существуют
+                if not hasattr(self, '_virtual_table_data'):
+                    self._virtual_table_data = []
+                    self._virtual_table_colnames = []
+
+                current_idx = len(self._virtual_table_data)
+                period_list = (
+                    self._period_list[current_idx]
+                    if hasattr(self, "_period_list") and current_idx < len(self._period_list)
+                    else []
+                )
+                comparison_period_list = (
+                    self._comparison_period_list[current_idx]
+                    if hasattr(self, "_comparison_period_list")
+                    and current_idx < len(self._comparison_period_list)
+                    else []
+                )
+
+                df_virtual = df.copy()
+                should_annotate_period_type = (
+                    hasattr(self, "_period_type_annotation_flags")
+                    and current_idx < len(self._period_type_annotation_flags)
+                    and self._period_type_annotation_flags[current_idx]
+                )
+                if should_annotate_period_type:
+                    df_virtual = self._annotate_virtual_table_period_type(
+                        df_virtual,
+                        period_list,
+                        comparison_period_list,
+                    )
+
+                # добавляем df и его колонки в _virtual_table_data и _virtual_table_colnames
+                self._virtual_table_data.append(df_virtual.to_dict('records'))
+                self._virtual_table_colnames.append(df_virtual.columns.tolist())
+
+        
+        # используем df_virtual для json датасета, иначе используем df
+        df = df_virtual if 'df_virtual' in locals() else df
+        
         return QueryResult(
             applied_template_filters=query_str_ext.applied_template_filters,
             applied_filter_columns=query_str_ext.applied_filter_columns,
@@ -2067,6 +2434,1798 @@ class SqlaTable(
         ):
             session = inspect(self).session  # pylint: disable=disallowed-name
             self.database = session.query(Database).filter_by(id=self.database_id).one()
+    
+    def _generate_json_dataset_sql(self, query_obj: QueryObjectDict) -> str: # JSON_DATASET
+        """
+        Build SQL for a JSON dataset chart.
+
+        Inputs:
+        - query_obj: includes selectors, metrics and rls_restriction
+
+        Steps:
+        - Parse selectors via _parse_selectors (lists of values + is_dashboard, rls)
+        - Delegate to _build_final_sql with selector_data and JSON structure
+
+        Output:
+        - A SQL string that becomes the virtual dataset SQL used by the chart pipeline
+        """
+        # сохраняем флаг new_json в классе SqlaTable и в инстансе SqlaTable
+        new_json_flag = str(self.json_structure.get("new_json", False)).lower() == "true"
+        self._new_json_flag = new_json_flag
+
+        # получаем базовые факты из выбранных метрик
+        resolver = BaseFactResolver()
+        BASE_FACTS_LIST = resolver.get_base_facts_from_metrics(query_obj)
+
+        # получаем данные из выбранных селекторов
+        selector_data = self._parse_selectors(query_obj)
+
+        period_list = selector_data.get("period_list", [])
+        comparison_period_list = selector_data.get("comparison_period_list", [])
+
+        if not hasattr(self, '_virtual_table_data') or len(getattr(self, '_virtual_table_data', [])) == 0:
+            self._period_list = []
+            self._comparison_period_list = []
+            self._period_type_annotation_flags = []
+        elif not hasattr(self, '_period_list'):
+            self._period_list = []
+        if not hasattr(self, '_comparison_period_list'):
+            self._comparison_period_list = []
+        if not hasattr(self, '_period_type_annotation_flags'):
+            self._period_type_annotation_flags = []
+
+        self._period_list.append(period_list if period_list else [])
+        self._comparison_period_list.append(comparison_period_list if comparison_period_list else [])
+        comparison_period_mode = selector_data.get("comparison_period_mode")
+        enable_period_type_annotation = (
+            comparison_period_mode == COMPARISON_PERIOD_TYPES['PREVIOUS']['value']
+            and not selector_data.get("group_by_period", False)
+        )
+        self._period_type_annotation_flags.append(enable_period_type_annotation)
+        
+        # проверка на необходимость добавления селекторов на дашборд
+        if selector_data["is_dashboard"]:
+
+            has_products = (
+                selector_data["selected_products"] or 
+                selector_data["basic_selected_products"]
+            )
+
+            has_markets = (
+                selector_data["selected_markets"]
+            )
+            if not has_products or not has_markets:
+                raise ValueError(f"Селектор Продукта или Рынка не выбран. Пожалуйста, добавьте его на дашборд.")
+            if not selector_data["period_list"]:
+                raise ValueError(f"Селектор Периода не выбран. Пожалуйста, добавьте его на дашборд.")
+        
+        return self._build_final_sql(
+            query_obj=query_obj,
+            selector_data=selector_data,
+            COLUMN_MAPPING=COLUMN_MAPPING,   
+            base_facts_list=BASE_FACTS_LIST,
+            )
+    
+    # проверяем, чтобы выбранные значения в селекторах не равнялись NO_SELECTOR
+    def _replace_no_selector(self, selector_list): # JSON_DATASET
+        """
+        Replace ['No selector'] with empty list.
+        
+        Args:
+            selector_list: List that might contain NO_SELECTOR
+            
+        Returns:
+            Empty list if selector_list == [NO_SELECTOR], otherwise selector_list
+        """
+        return [] if selector_list == [NO_SELECTOR] else selector_list
+
+    def _parse_basic_products(self, basic_products_raw: list) -> list[list[dict]]: # JSON_DATASET
+        """
+        Transform basic_selected_products to clean structure for CASE/WHERE generation.
+        
+        Input: [[{item1_dict1}, {item1_dict2}], [{item2_dict1}], ...]
+        Output: [[{cleaned_dict1}, {cleaned_dict2}], [{cleaned_dict3}], ...]
+        
+        Each inner list represents OR conditions for one product group.
+        Each dict contains only: prod_name, prod_level, prod_hier_level
+        """
+
+        if not basic_products_raw or not isinstance(basic_products_raw, list):
+            return []
+
+        # избавляемся от вложеннных списков
+        if len(basic_products_raw) > 0 and isinstance(basic_products_raw[0], list):
+            if len(basic_products_raw) == 1 and isinstance(basic_products_raw[0][0], list):
+                basic_products_raw = basic_products_raw[0]
+
+        cleaned_products = []
+
+        for item in basic_products_raw:
+            if isinstance(item, list):
+                # создаем группу для OR или для WHEN условий
+                group = []
+
+                for prod_dict in item:
+                    if isinstance(prod_dict, dict):
+                        group.append({
+                            PROD_NAME_COLUMN: prod_dict.get(PROD_NAME_COLUMN),
+                            PROD_LEVEL_COLUMN: prod_dict.get(PROD_LEVEL_COLUMN),
+                            PROD_LEVEL_NAME_COLUMN: prod_dict.get(PROD_LEVEL_NAME_COLUMN),
+                            PROD_HIER_LEVEL_COLUMN: prod_dict.get(PROD_HIER_LEVEL_COLUMN),
+                        })
+                if group:
+                    cleaned_products.append(group)
+
+            elif isinstance(item, dict):
+                # если один словарь, добавляем один раз
+                cleaned_products.append({
+                    PROD_NAME_COLUMN: item.get(PROD_NAME_COLUMN),
+                    PROD_LEVEL_NAME_COLUMN: item.get(PROD_LEVEL_NAME_COLUMN),
+                    PROD_LEVEL_COLUMN: item.get(PROD_LEVEL_COLUMN),
+                    PROD_HIER_LEVEL_COLUMN: item.get(PROD_HIER_LEVEL_COLUMN)
+                })
+
+        return cleaned_products
+
+    def _parse_selectors(self, query_obj: QueryObjectDict) -> SelectorValues: # JSON_DATASET
+        """
+        Returns a dict with keys:
+        period_list, comparison_period_list,
+        selected_markets, selected_markets_100,
+        selected_products, selected_products_100,
+        all_periods, all_markets, all_products,
+        is_dashboard, rls_restriction
+        Raises ValueError on missing selectors / RLS.
+        """
+
+        selectors = query_obj.get("selectors", [])
+        rls_restriction = query_obj.get("rls_restriction", {})
+
+        # получаем флаг группировки по периодам из query_obj
+        group_by_period = query_obj.get("group_by_period", False)
+        
+        if not selectors:
+            raise ValueError("Missing selectors in query_obj for JSON dataset")
+
+        # временное условие, пока нет другого явного атрибута-признака, что чарт на dashboard
+        if rls_restriction:
+            is_dashboard = True
+        else:
+            is_dashboard = False
+
+        # временный коммент, пока нет rls_restriction в query_obj в момент создания чарта
+        # если чарт на dashboard, то определяем значения выбранных селекторов
+        if is_dashboard:
+            if not rls_restriction.get("column") or not rls_restriction.get("value"):
+                raise ValueError("Missing RLS restriction in query_obj for JSON dataset")
+        else:
+            rls_restriction = {"column": "order_id", "value": "1"}
+
+        all_markets = []
+        selected_markets = []
+        selected_markets_100 = []
+        all_products = []
+        selected_products = []
+        selected_products_100 = []
+
+        basic_selected_products = []
+        basic_selected_products_100 = []
+
+        all_periods = []
+        comparison_period_mode: Optional[str] = None
+        period_list = []
+        comparison_period_list = []
+        period_selector_value: Optional[str] = None
+
+        # определять значения селекторов и конвертировать их в значения из бд только при наличии чарта на дашборде
+        if is_dashboard:
+            datasource = self._get_datasource_for_selectors("Period")
+            
+            selector_filters = [{"col": rls_restriction["column"], "val": rls_restriction["value"]}]
+            
+            for selector in selectors:
+                selector_type = selector.get("type_selector")
+                
+                if selector_type == "Period":
+                    period_selector_value = selector.get("selected_period")
+                    period_list = self._process_period_selector(selector, datasource, selector_filters)
+                    if period_list and period_list != [NO_SELECTOR]:
+                        all_periods.extend(self._replace_no_selector(period_list))
+                        
+                elif selector_type == "Comparison Period":
+                    selected_comparison_period = selector.get("selected_comparison_period")
+                    if selected_comparison_period == COMPARISON_PERIOD_TYPES['PREVIOUS']['value']:
+                        comparison_period_mode = COMPARISON_PERIOD_TYPES['PREVIOUS']['value']
+                    elif selected_comparison_period == COMPARISON_PERIOD_TYPES['ANALOGOUS']['value']:
+                        comparison_period_mode = COMPARISON_PERIOD_TYPES['ANALOGOUS']['value']
+                    else:
+                        comparison_period_mode = "custom"
+
+                    comparison_period_list = self._process_comparison_period_selector(
+                        selector, datasource, period_list, selector_filters, group_by_period, period_selector_value
+                    )
+                    if comparison_period_list and comparison_period_list != [NO_SELECTOR]:
+                        all_periods.extend(self._replace_no_selector(comparison_period_list))
+                        
+                elif selector_type == "Market":
+                    selected_markets = selector.get("selected_markets", [])
+                    if selected_markets and selected_markets != [NO_SELECTOR]:
+                        all_markets.extend(self._replace_no_selector(selected_markets))
+                        
+                elif selector_type == "100_Market":
+                    selected_markets_100 = selector.get("selected_markets_100", [])
+                    if selected_markets_100 and selected_markets_100 != [NO_SELECTOR]:
+                        all_markets.extend(self._replace_no_selector(selected_markets_100))
+                        
+                elif selector_type == "Product":
+                    selected_products = selector.get("selected_products", [])
+                    basic_selected_products_raw = selector.get("basic_selected_products", [])
+
+                    # преобразуем basic_selected_products_raw в список словарей
+                    basic_selected_products = self._parse_basic_products(basic_selected_products_raw)
+                    
+                    # временная мера, пока фронт передает оба значения селектора продуктов
+                    if basic_selected_products and basic_selected_products != [NO_SELECTOR]:
+                        selected_products = []
+        
+                    if selected_products and selected_products != [NO_SELECTOR]:
+                        all_products.extend(self._replace_no_selector(flatten_and_unique(selected_products)))
+                        
+                elif selector_type == "100_Product":
+                    selected_products_100 = selector.get("selected_products_100", [])
+                    basic_selected_products_100_raw = selector.get("basic_selected_products_100", [])
+
+                    # преобразуем basic_selected_products_100_raw в список словарей
+                    basic_selected_products_100 = self._parse_basic_products(basic_selected_products_100_raw)
+                    
+                    # временная мера, пока фронт передает оба значения селектора продуктов
+                    if basic_selected_products_100 and basic_selected_products_100 != [NO_SELECTOR]:
+                        selected_products_100 = []
+        
+                    if selected_products_100 and selected_products_100 != [NO_SELECTOR]:
+                        all_products.extend(self._replace_no_selector(flatten_and_unique(selected_products_100)))
+        else:
+            # назначаем константные значения селекторов для preview чарта
+            selected_markets = CHART_PREVIEW_DATA[MARKET_COLUMN]
+            selected_products = CHART_PREVIEW_DATA[PRODUCT_COLUMN]
+            selected_markets_100 = CHART_PREVIEW_DATA["selected_markets_100"]
+            selected_products_100 = CHART_PREVIEW_DATA["selected_products_100"]
+            period_list = CHART_PREVIEW_DATA["selected_periods"]
+            comparison_period_list = CHART_PREVIEW_DATA["selected_comparison_periods"]
+            comparison_period_mode = None
+            all_periods = period_list + comparison_period_list
+            all_markets = selected_markets + selected_markets_100
+            all_products = selected_products + selected_products_100
+
+        return {
+                "all_periods": all_periods, 
+                "period_list": self._replace_no_selector(period_list), 
+                "comparison_period_list": self._replace_no_selector(comparison_period_list), 
+                "all_markets": all_markets, 
+                "selected_markets": self._replace_no_selector(selected_markets), 
+                "selected_markets_100": self._replace_no_selector(selected_markets_100), 
+                "all_products": all_products, 
+                "selected_products": self._replace_no_selector(selected_products), 
+                "selected_products_100": self._replace_no_selector(selected_products_100), 
+                "basic_selected_products": basic_selected_products, 
+                "basic_selected_products_100": basic_selected_products_100, 
+                "is_dashboard": is_dashboard, 
+                "rls_restriction": rls_restriction,
+                "group_by_period": group_by_period,
+                "comparison_period_mode": comparison_period_mode
+                }
+
+    def _annotate_virtual_table_period_type(
+        self,
+        df: pd.DataFrame,
+        period_list: list[str] | None,
+        comparison_period_list: list[str] | None,
+    ) -> pd.DataFrame:
+        """
+        Attach korus-specific period type metadata to rows in virtual_table_data.
+
+        Args:
+            df: DataFrame to annotate.
+            period_list: Periods selected as current periods.
+            comparison_period_list: Periods selected as comparison periods.
+
+        Returns:
+            DataFrame with an extra column indicating the row's period category.
+        """
+
+        if df is None or df.empty:
+            return df
+
+        target_col = next(
+            (col for col in df.columns if col.lower() == PERIOD_COLUMN_NAME.lower()),
+            None,
+        )
+        if target_col is None:
+            return df
+
+        period_set = {value for value in (period_list or []) if value}
+        comparison_set = {value for value in (comparison_period_list or []) if value}
+        overlap_set = period_set & comparison_set
+        comparison_only = comparison_set - overlap_set
+
+        period_type_series = pd.Series(
+            VIRTUAL_TABLE_PERIOD_TYPE_UNKNOWN, index=df.index
+        )
+
+        if comparison_only:
+            period_type_series[df[target_col].isin(comparison_only)] = (
+                VIRTUAL_TABLE_PERIOD_TYPE_COMPARISON
+            )
+
+        if period_set:
+            period_type_series[df[target_col].isin(period_set)] = (
+                VIRTUAL_TABLE_PERIOD_TYPE_CURRENT
+            )
+
+        df[VIRTUAL_TABLE_PERIOD_TYPE_COLUMN] = period_type_series
+
+        if overlap_set:
+            overlap_rows = df[df[target_col].isin(overlap_set)].copy()
+            overlap_rows[VIRTUAL_TABLE_PERIOD_TYPE_COLUMN] = (
+                VIRTUAL_TABLE_PERIOD_TYPE_COMPARISON
+            )
+            df = pd.concat([df, overlap_rows], ignore_index=True)
+
+        return df
+    
+    def _extract_all_referenced_columns(self, columns: list[Column]) -> list[str]:
+        """
+        Extract all physical column names from both physical and adhoc columns.
+        For adhoc columns, extracts column names from sqlExpression.
+        """
+        
+        result = []
+        
+        for col in columns or []:
+            if is_adhoc_column(col):
+                sql_expr = col.get('sqlExpression', '')
+                if sql_expr:
+                    # извлекаем идентификаторы из sqlExpression
+                    identifiers = re.findall(r'\b([a-z_][a-z0-9_]*)\b', sql_expr, re.IGNORECASE)
+                    result.extend(identifiers)
+            elif isinstance(col, str):
+                result.append(col)
+        
+        return list(dict.fromkeys(result))
+    
+    def _build_final_sql( # JSON_DATASET
+        self,
+        query_obj: QueryObjectDict,
+        selector_data: SelectorValues, # selector_data содержит значения выбранных селекторов
+        COLUMN_MAPPING: dict, # COLUMN_MAPPING - словарь с ключами для колонок
+        base_facts_list: list[str], # base_facts_list - список базовых фактов
+    ) -> str:
+        """
+        Build executable SQL for a JSON dataset chart from selector values and JSON structure.
+
+        Inputs:
+        - selector_data: parsed lists of selector values and flags
+        - JSON structure: Rows, Columns, Data_viz (from self.json_structure)
+
+        Steps:
+        - Decide CROSS JOIN need via _get_cross_join_config (one row dim + both selector branches)
+        - If needed → _build_cross_join_query; else → _build_single_query
+
+        Output:
+        - SQL string to be executed downstream
+        """
+
+        # возьмем данные из выбранных колонок в чарте и отфильтруем Data_viz
+        query_obj_cols = self._extract_all_referenced_columns(query_obj.get("columns") or [])
+        query_obj_groupby = self._extract_all_referenced_columns(query_obj.get("groupby") or [])
+
+        query_obj_columns = query_obj_cols + query_obj_groupby
+        
+        data_viz = self.json_structure.get("Data_viz", [])
+
+        data_viz_filtered = [
+            col for col in data_viz 
+            if col in query_obj_columns or col == COM_ID_COLUMN
+        ]
+        
+        # парсим параметры json датасета и оборачиваем их в column для sqlalchemy операций
+        rows = [*map(column, self.json_structure.get("Rows", [])), 
+                column(COM_ID_COLUMN), 
+                *map(column, data_viz_filtered)]
+        columns_data = self.json_structure.get('Columns', []) # колонки из json_structure.get('Columns', [])
+        json_row_values = self.json_structure.get("Rows") or [] #колонки из json_structure.get("Rows", [])
+
+        # проверяем, является ли new_json датасет новым. При переходе на новый флоу - убрать.
+        new_json_flag = self.json_structure.get("new_json", False) == "True"
+
+        # проверка на необходимость предагрегации
+        pre_agg_config = self._get_pre_agg_config(selector_data, json_row_values)
+
+        return self._build_single_query(rows, columns_data, selector_data, COLUMN_MAPPING, json_row_values, pre_agg_config, query_obj, base_facts_list, data_viz_filtered)
+
+    def _get_pre_agg_config(self, selector_data, json_row_values): # JSON_DATASET
+        """Determine PRE AGG configuration.
+
+        Returns dict with keys:
+        - needed: bool
+        """
+
+        basic_selected_products = selector_data.get("basic_selected_products", [])
+        basic_selected_products_100 = selector_data.get("basic_selected_products_100", [])
+        period_list = selector_data.get("period_list", [])
+        comparison_period_list = selector_data.get("comparison_period_list", [])
+        # добавляем условие на флаг агрегации по периодам
+        group_by_period = selector_data.get("group_by_period", False)
+        
+        prod_pre_agg_needed = bool(basic_selected_products or basic_selected_products_100)
+        per_pre_agg_needed = group_by_period and bool(len(period_list) > 1 or len(comparison_period_list) > 1)
+        mkt_pre_agg_needed = False
+
+        pre_agg_needed = prod_pre_agg_needed or per_pre_agg_needed or mkt_pre_agg_needed
+        
+        return {
+            "pre_agg_needed": pre_agg_needed,
+            "prod_pre_agg_needed": prod_pre_agg_needed,
+            "per_pre_agg_needed": per_pre_agg_needed,
+            "mkt_pre_agg_needed": mkt_pre_agg_needed,
+        }
+
+
+    def _build_single_query(self, rows, columns_data, selector_data, COLUMN_MAPPING, json_row_values, pre_agg_config, query_obj, base_facts_list, data_viz_filtered): # JSON_DATASET
+        
+        # 1. формируем base_req подзапрос
+        # формируем base_req подзапрос для двух селекторов одного семейства в rows (per и comparison_per, prod и 100_prod, mkt и 100_mkt)
+        base_req = self._build_base_req(
+            rows, columns_data, base_facts_list, selector_data, pre_agg_config
+        ).alias("base_req")
+
+        # 2. формируем base_agg подзапрос 
+        # опиционально формируем pre_agg подзапрос, который агрегирует множество значений селекторов
+        # то же, что и rows, только не обернутые в column
+        row_aliases = [*self.json_structure.get("Rows", []), COM_ID_COLUMN, *data_viz_filtered]
+
+        base_agg_select_aliases = list(row_aliases)
+
+        # формируем base_agg подзапрос для одного селектора в rows
+        if pre_agg_config["pre_agg_needed"]:
+            # создаем base_pre_agg подзапрос
+            base_pre_agg = self._buld_base_pre_agg(rows, columns_data, selector_data, base_req, pre_agg_config, base_facts_list)
+
+            # формируем base_agg подзапрос для одного селектора в rows
+            base_agg, base_fact_columns = self._build_base_agg(
+                rows, columns_data, selector_data, pre_agg_config, base_pre_agg, base_agg_select_aliases, base_facts_list
+            )
+        else:
+            # формируем base_agg подзапрос для одного селектора в rows
+            base_agg, base_fact_columns = self._build_base_agg(
+                rows, columns_data, selector_data, pre_agg_config, base_req, base_agg_select_aliases, base_facts_list
+            )
+
+        # сохраняем названия колонок из columns_data и строки rows в _columns_data_names, чтобы в virtual_table были все колонки для выбранных селекторов
+        rows_list = self.json_structure.get("Rows", [])
+        self._columns_data_names = rows_list + columns_data 
+
+        # сохраняем базовые факты для передачи фронту
+        self._base_fact_columns = base_fact_columns
+
+        if isinstance(base_agg, str):
+            base_agg_subquery = sa.text(base_agg).subquery('base_agg')
+        else:
+            base_agg_subquery = base_agg.subquery('base_agg')
+
+        # добавляем финальные формулы для фактов в select_columns
+        # определяем выбранные факты в чарте
+        selected_metrics = query_obj.get("metrics", [])
+        selected_facts = []
+
+        # собираем id фактов из selected_metrics
+        if selected_metrics:
+            for fact in selected_metrics:
+                # берем ExternalCode факта из query_object
+                column_name = fact.get("column", {}).get("column_name")
+                if column_name:
+                    selected_facts.append(column_name)
+                else:
+                    raise ValueError("Missing column_name in a column of a query_object in a Chart")
+        
+        base_columns = list(rows)
+
+        for col in columns_data:
+            base_columns.append(sa.literal_column(col))
+
+        # перейти на базовые из справочника фактов?
+        for label in base_fact_columns:
+            base_columns.append(sa.literal_column(label))
+
+        for fact in selected_facts:
+            # если факт не является базовым фактом, то делаем его None
+            if fact not in base_fact_columns:
+                base_columns.append(sa.null().label(fact))
+            else:
+                base_columns.append(sa.literal_column(fact))  
+
+        # 3. формируем и возвращаем final_agg запрос
+        final_query = sa.select(*base_columns).select_from(base_agg_subquery)
+        
+        return str(final_query.compile(compile_kwargs={"literal_binds": True}))
+    
+    def _build_product_where_condition(self, product_group: list[dict], prod_hier_level: int) -> sa.ClauseElement: # JSON_DATASET
+        """
+        Build WHERE condition for a product group (OR within group).
+        """
+
+        conditions = []
+        final_prod_level = None
+
+        # итерируемся по словарям (признакам) групп продуктов
+        for group_dict in product_group:
+            prod_name = group_dict.get(PROD_NAME_COLUMN)
+            prod_level = group_dict.get(PROD_LEVEL_COLUMN)
+            prod_level_name = group_dict.get(PROD_LEVEL_NAME_COLUMN)
+        
+            index = prod_level
+
+            # для второй и последующих групп пропускаем элементы с prod_level == 1
+            if len(product_group) > 1 and prod_level == 1:
+                continue
+
+            # для первого и последнего уровня продукта, используем index = 1
+            if prod_level == 1 or prod_level_name == "ITEM":
+                index = 1
+            else:
+                index = index - 1
+
+            conditions.append(
+                text(f"{FULLDESC_SPLITTED_COLUMN}[{index}]") == literal(prod_name)
+            )
+            final_prod_level = group_dict[PROD_LEVEL_COLUMN]
+
+        if final_prod_level:
+            conditions.append(column(PROD_LEVEL_COLUMN.lower()) == final_prod_level)
+
+        if prod_hier_level:
+            conditions.append(column(PROD_HIER_LEVEL_COLUMN.lower()) == prod_hier_level)
+    
+        combined =  sa.and_(*conditions)
+
+        return combined.self_group() # оборачиваем в () для OR условия
+    
+    def _build_product_case_when(self, product_group: list[dict], prod_hier_level: int) -> tuple:
+        """
+        Build a single WHEN condition for CASE statement.
+        Product_group represents ONE product with multiple hierarchy levels (AND conditions).
+        
+        Args:
+            product_group: List of dicts, each containing prod_name, prod_level, prod_hier_level
+            Example: [
+                {"prod_name": "Beer", "prod_level": 3, "prod_hier_level": 3},
+                {"prod_name": "Efes", "prod_level": 5, "prod_hier_level": 3}
+            ]
+        
+        Returns:
+            Tuple of (condition, result_value) for sa.case()
+            Example: (
+                and_(
+                    column('fulldesc_splitted')[2] == 'Beer',
+                    column('fulldesc_splitted')[4] == 'Efes',
+                    column('prod_level') == 5
+                ),
+                literal('Beer Efes')
+            )
+        """
+        
+        conditions = []
+        concat_parts = []
+        final_prod_level = None
+
+        for group_dict in product_group:
+            prod_name = group_dict.get(PROD_NAME_COLUMN)
+            prod_level = group_dict.get(PROD_LEVEL_COLUMN)
+            prod_level_name = group_dict.get(PROD_LEVEL_NAME_COLUMN)
+
+            if prod_name is None or prod_level is None:
+                continue
+
+            # для второй и последующих групп пропускаем элементы с prod_level == 1
+            if len(product_group) > 1 and prod_level == 1:
+                continue
+
+            index = prod_level
+            final_prod_level = prod_level
+
+            # для первого и последнего уровня продукта, используем index = 1
+            if prod_level == 1 or prod_level_name == "ITEM":
+                index = 1
+            else:
+                index = index - 1
+
+            conditions.append(
+                text(f"{FULLDESC_SPLITTED_COLUMN}[{index}]") == literal(prod_name)
+            )
+
+            concat_parts.append(prod_name.strip())
+
+        # добавляем условие для уровня продукта в конце WHEN условия
+        if final_prod_level is not None:
+            conditions.append(
+                column(PROD_LEVEL_COLUMN.lower()) == final_prod_level
+            )
+
+        # добавляем условие для уровня иерархии продукта в конце WHEN условия
+        if prod_hier_level is not None:
+            conditions.append(column(PROD_HIER_LEVEL_COLUMN.lower()) == prod_hier_level)
+
+        combined_condition = sa.and_(*conditions) if len(conditions) > 1 else conditions[0]
+
+        if len(concat_parts) == 0:
+            return None
+        
+        # соединяем prod_name с ' ' между ними
+        concat_result_string = ' '.join(concat_parts)
+        concat_result = literal(concat_result_string)
+
+        return (combined_condition, concat_result)
+    
+    # 1. base_req optimized
+    def _build_base_req(self, rows, columns_data, base_facts_list, selector_data, pre_agg_config): # JSON_DATASET
+        
+        # Получаем маппинг ext_code -> source_data_column для базовых фактов
+        fact_column_mapping = self._get_fact_column_mapping()
+        
+        # Для фактов с одинаковым source_data_column создаем алиасы с ext_code
+        # Это нужно, чтобы в агрегации использовать разные имена колонок
+        # Например: STORES AS STORES, STORES AS STORES_MAX
+        base_fact_columns = []
+        for ext_code in base_facts_list: #base_facts
+            source_column = fact_column_mapping.get(ext_code, ext_code)
+            # Если source_column совпадает с ext_code - используем как есть
+            # Если отличается - создаем алиас: source_column AS ext_code
+            if source_column == ext_code:
+                base_fact_columns.append(column(source_column))
+            else:
+                # Создаем алиас: source_column AS ext_code
+                base_fact_columns.append(column(source_column).label(ext_code))
+        
+        # SELECT, оборачиваем названия колонок в column для sqlalchemy операций
+        select_columns = (
+            rows +                              
+            [column(c) for c in columns_data] +
+            base_fact_columns 
+        )
+
+        # Добавляем колонки иерархии продуктов в SELECT, если нужна агрегация по продуктам
+        if pre_agg_config and pre_agg_config.get("prod_pre_agg_needed"):
+            
+            # проверяем, есть ли колонки с именем продукта, уровнем продукта, полным именем продукта
+            required_columns = [
+                PROD_NAME_COLUMN.lower(),
+                PROD_LEVEL_COLUMN.lower(),
+                FULLDESC_COLUMN.lower(),
+                FULLDESC_SPLITTED_COLUMN.lower()
+            ]
+
+            existing_columns_lower = {str(col).lower() for col in select_columns}
+
+            # Добавляем prod_name, prod_level, fulldesc, fulldesc_splitted только если их нет
+            for col in required_columns:
+                if col not in existing_columns_lower:
+                    select_columns.append(column(col))
+
+        # FROM для base_req
+        CLICKHOUSE_DWH_DB = os.environ.get("CLICKHOUSE_DWH_DB")
+        DATAMART_TABLE_NAME = os.environ.get("DATAMART_TABLE_NAME")
+        table_ref = text(f"{CLICKHOUSE_DWH_DB}.{DATAMART_TABLE_NAME}")
+
+        # WHERE для base_req
+        where_conditions = [
+            column(selector_data["rls_restriction"]["column"]) == bindparam('rls_value', selector_data["rls_restriction"]["value"])
+        ]
+
+        # Инициализируем temp_tables_info для хранения информации о временных таблицах
+        temp_tables_info = getattr(self, '_temp_tables_info', {})
+        self._temp_tables_info = temp_tables_info
+
+        # добавляем обработку базовых продуктов при их наличии
+        # selector_key параметр разделяет запросы по логике при cross join
+        basic_selected_products = selector_data.get("basic_selected_products", [])
+        basic_selected_products_100 = selector_data.get("basic_selected_products_100", [])
+
+        for selector_name, selector_value in [
+                ("Period", "all_periods"),
+                ("Market", "all_markets"),
+                ("Product", "all_products"),
+            ]:  
+
+            # если селектор продуктов и есть базовые продукты, то пропускаем
+            if selector_name == 'Product' and (basic_selected_products or basic_selected_products_100):
+                continue
+            else:
+                self._add_filter_to_query(selector_name, selector_data[selector_value], where_conditions, COLUMN_MAPPING, temp_tables_info)
+        
+        self._temp_tables_info = temp_tables_info
+            
+        # применяем WHERE и CASE условия для базовых продуктов и базовых продуктов 100
+        select_columns = self._apply_basic_product_filters(
+            selector_data,
+            select_columns,
+            where_conditions,
+            pre_agg_config
+        )
+
+        # Разделяем обычные условия WHERE и условия для подзапросов с временными таблицами
+        regular_where_conditions = []
+        temp_table_subqueries = []
+        
+        for condition in where_conditions:
+            if isinstance(condition, dict) and condition.get('type') == 'temp_table_join':
+                # Используем подзапрос вместо JOIN для временных таблиц
+                temp_table_subqueries.append(condition)
+            else:
+                regular_where_conditions.append(condition)
+        
+        # формируем запрос base_req в формате sqlalchemy
+        base_req = select(select_columns).select_from(table_ref)
+        
+        # Добавляем условия с подзапросами для временных таблиц
+        for subq_info in temp_table_subqueries:
+            # Создаем подзапрос SELECT value FROM temp_table
+            # Используем TextAsFrom для создания подзапроса, так как таблица будет создана во время выполнения
+            subquery_sql = f"SELECT {subq_info['temp_column']} FROM {subq_info['table_name']}"
+            subquery = sa.select(sa.literal_column(subq_info['temp_column'])).select_from(
+                TextAsFrom(text(subquery_sql), []).alias(f"temp_{subq_info['table_name']}")
+            )
+            # Добавляем условие column IN (SELECT ... FROM temp_table)
+            regular_where_conditions.append(
+                column(subq_info['column']).in_(subquery)
+            )
+        
+        # Добавляем все WHERE условия
+        if regular_where_conditions:
+            base_req = base_req.where(and_(*regular_where_conditions))
+
+        return base_req
+    
+    def _apply_basic_product_filters(
+            self,
+            selector_data: dict,
+            select_columns: list,
+            where_conditions: list,
+            pre_agg_config: dict
+        ) -> list:
+        """
+        Apply WHERE and CASE conditions for basic product constructor.
+        
+        Args:
+            basic_selected_products: Regular basic products list
+            basic_selected_products_100: 100% basic products list
+            select_columns: Current SELECT columns list
+            where_conditions: Current WHERE conditions list
+            selector_data: Full selector data including regular products
+            pre_agg_config: Pre-aggregation configuration dict
+            
+        Returns:
+            Updated select_columns list with fulldesc CASE applied
+        """
+
+        basic_selected_products = selector_data.get("basic_selected_products", [])
+        basic_selected_products_100 = selector_data.get("basic_selected_products_100", [])
+
+        if not (basic_selected_products or basic_selected_products_100):
+            return select_columns
+
+        # кейс 1: только обычные базовые продукты
+        if basic_selected_products and not basic_selected_products_100:
+            return self._apply_basic_products_only(
+                selector_data, select_columns, where_conditions, pre_agg_config
+            )
+        
+        # кейс 2: оба типа базовых продуктов
+        if basic_selected_products and basic_selected_products_100:
+            return self._apply_both_basic_products(
+                selector_data, select_columns, where_conditions, pre_agg_config
+            )
+        
+        # кейс 3: только базовые продукты 100%
+        if basic_selected_products_100 and not basic_selected_products:
+            return self._apply_basic_products_100_only(
+                selector_data, select_columns, where_conditions, pre_agg_config
+            )
+        
+        return select_columns
+
+    def _compile_case_whens(self, case_whens) -> list:
+        """
+        Compile case whens to string.
+        """
+        return [
+            str(when[1].compile(compile_kwargs={'literal_binds': True})).strip("'") 
+            for when in case_whens
+        ]
+    
+    def _apply_basic_products_only(
+            self,
+            selector_data: dict,
+            select_columns: list,
+            where_conditions: list,
+            pre_agg_config: dict
+        ) -> list: 
+        """
+        Apply WHERE and CASE conditions for basic products only.
+        """
+        # извлекаем базовые и обычные продукты из selector_data
+        basic_selected_products = selector_data.get("basic_selected_products", [])
+        selected_products_100 = selector_data.get("selected_products_100", [])
+
+        cleaned_products = self._parse_basic_products(basic_selected_products)
+        if not cleaned_products:
+            return select_columns
+        
+        # добавляем WHERE prod_hier_level = X
+        prod_hier_level = cleaned_products[0][0].get(PROD_HIER_LEVEL_COLUMN)
+        
+        # добавляем WHERE условия для базовых продуктов при их наличии
+        product_or_conditions = [
+            self._build_product_where_condition(group, prod_hier_level) 
+            for group in cleaned_products
+        ]
+
+        # добавляем WHERE условия для обычных продуктов при их наличии
+        if selected_products_100:
+            temp_tables_info = getattr(self, '_temp_tables_info', {})
+            self._temp_tables_info = temp_tables_info
+            prod_tag_condition = self._get_in_condition_or_subquery(column(PRODUCT_COLUMN), selected_products_100, temp_tables_info)
+            if prod_tag_condition is not None:
+                product_or_conditions.append(prod_tag_condition)
+            self._temp_tables_info = temp_tables_info
+
+        where_conditions.append(sa.or_(*product_or_conditions))
+
+        # добавляем CASE для fulldesc
+        case_whens = [
+            self._build_product_case_when(group, prod_hier_level) 
+            for group in cleaned_products
+        ]
+        
+        case_whens = [when for when in case_whens if when is not None] # фильтруем None значения
+
+        # передаем в pre_agg_config
+        pre_agg_config["then_concat_parts_product"] = self._compile_case_whens(case_whens)
+
+        # добавляем CASE для fulldesc в select_columns
+        # колонка prod_tag с названиями продуктов для базовых и prod_tag для обычных
+        fulldesc_prod_tag_case = sa.case(*case_whens, else_=column(PRODUCT_COLUMN)).label(PRODUCT_COLUMN)
+        # колонка fulldesc с названиями продуктов
+        fulldesc_case = sa.case(*case_whens, else_=column(FULLDESC_COLUMN)).label(FULLDESC_COLUMN)
+        
+        select_columns = [
+            fulldesc_prod_tag_case if str(col).lower() == PRODUCT_COLUMN 
+            else fulldesc_case if str(col).lower() == FULLDESC_COLUMN 
+            else col
+            for col in select_columns
+        ]
+
+        return select_columns
+    
+    def _apply_both_basic_products(
+            self,
+            selector_data: dict,
+            select_columns: list,
+            where_conditions: list,
+            pre_agg_config: dict
+        ) -> list:
+        """
+        Apply WHERE and CASE conditions for both basic products.
+        """
+        # извлекаем только базовые продукты из selector_data
+        basic_selected_products = selector_data.get("basic_selected_products", [])
+        basic_selected_products_100 = selector_data.get("basic_selected_products_100", [])
+
+        # преобразуем базовые продукты и базовые продукты 100 в список словарей
+        cleaned_products = self._parse_basic_products(basic_selected_products)
+        cleaned_products_100 = self._parse_basic_products(basic_selected_products_100)
+
+        if not (cleaned_products and cleaned_products_100):
+            return select_columns
+        
+        # добавляем WHERE prod_hier_level IN (X, Y)
+        prod_hier_level = cleaned_products[0][0].get(PROD_HIER_LEVEL_COLUMN)
+        prod_hier_level_100 = cleaned_products_100[0][0].get(PROD_HIER_LEVEL_COLUMN)
+
+        # добавляем WHERE условия для базовых продуктов при их наличии
+        product_or_conditions = [
+            self._build_product_where_condition(group, prod_hier_level) 
+            for group in cleaned_products
+        ]
+        
+        product_or_conditions_100 = [
+            self._build_product_where_condition(group, prod_hier_level_100) 
+            for group in cleaned_products_100
+        ]
+
+        product_or_conditions_combined = product_or_conditions + product_or_conditions_100
+
+        where_conditions.append(sa.or_(*product_or_conditions_combined))
+
+        # добавляем CASE для fulldesc
+        case_whens = [
+            self._build_product_case_when(group, prod_hier_level) 
+            for group in cleaned_products
+        ]
+
+        case_whens = [when for when in case_whens if when is not None] # фильтруем None значения
+
+        case_whens_100 = [
+            self._build_product_case_when(group, prod_hier_level_100) 
+            for group in cleaned_products_100
+        ]
+
+        case_whens_100 = [when for when in case_whens_100 if when is not None] # фильтруем None значения
+
+        case_whens_combined = case_whens + case_whens_100
+        
+        # передаем в pre_agg_config        
+        pre_agg_config["then_concat_parts_product"] = self._compile_case_whens(case_whens)
+        pre_agg_config["then_concat_parts_product_100"] = self._compile_case_whens(case_whens_100)
+
+        # добавляем CASE для fulldesc в select_columns_100
+        # колонка prod_tag с названиями продуктов для базовых и prod_tag для обычных
+        fulldesc_prod_tag_case = sa.case(*case_whens_combined, else_=column(PRODUCT_COLUMN)).label(PRODUCT_COLUMN)
+        # колонка fulldesc с названиями продуктов
+        fulldesc_case = sa.case(*case_whens_combined, else_=column(FULLDESC_COLUMN)).label(FULLDESC_COLUMN)
+        
+        select_columns = [
+            fulldesc_prod_tag_case if str(col).lower() == PRODUCT_COLUMN 
+            else fulldesc_case if str(col).lower() == FULLDESC_COLUMN 
+            else col
+            for col in select_columns
+        ]
+
+        return select_columns
+    
+    def _apply_basic_products_100_only(
+            self,
+            selector_data: dict,
+            select_columns: list,
+            where_conditions: list,
+            pre_agg_config: dict
+        ) -> list:
+        # извлекаем обычные продукты и базовые продукты 100% из selector_data
+        selected_products = selector_data.get("selected_products", [])
+        basic_selected_products_100 = selector_data.get("basic_selected_products_100", [])
+
+        cleaned_products_100 = self._parse_basic_products(basic_selected_products_100)
+        
+        if not cleaned_products_100:
+            return select_columns
+        
+        # добавляем WHERE prod_hier_level = X
+        prod_hier_level_100 = cleaned_products_100[0][0].get(PROD_HIER_LEVEL_COLUMN)
+
+        # добавляем WHERE условия для базовых 100 продуктов при их наличии
+        product_or_conditions_100 = [
+            self._build_product_where_condition(group, prod_hier_level_100) 
+            for group in cleaned_products_100
+        ]
+
+        # добавляем WHERE условия для обычных продуктов при их наличии
+        if selected_products:
+            temp_tables_info = getattr(self, '_temp_tables_info', {})
+            self._temp_tables_info = temp_tables_info
+            prod_tag_condition = self._get_in_condition_or_subquery(column(PRODUCT_COLUMN), selected_products, temp_tables_info)
+            if prod_tag_condition is not None:
+                product_or_conditions_100.append(prod_tag_condition)
+            self._temp_tables_info = temp_tables_info
+
+        where_conditions.append(sa.or_(*product_or_conditions_100))
+
+        # добавляем CASE для fulldesc
+        case_whens_100 = [
+            self._build_product_case_when(group, prod_hier_level_100) 
+            for group in cleaned_products_100
+        ]
+
+        case_whens_100 = [when for when in case_whens_100 if when is not None] # фильтруем None значения
+
+        # передаем в pre_agg_config
+        pre_agg_config["then_concat_parts_product_100"] = self._compile_case_whens(case_whens_100)
+
+        # добавляем CASE для fulldesc в select_columns_100
+        # колонка prod_tag с названиями продуктов для базовых и prod_tag для обычных
+        fulldesc_prod_tag_case_100 = sa.case(*case_whens_100, else_=column(PRODUCT_COLUMN)).label(PRODUCT_COLUMN)
+        # колонка fulldesc с названиями продуктов
+        fulldesc_case_100 = sa.case(*case_whens_100, else_=column(FULLDESC_COLUMN)).label(FULLDESC_COLUMN)
+        
+        select_columns = [
+            fulldesc_prod_tag_case_100 if str(col).lower() == PRODUCT_COLUMN 
+            else fulldesc_case_100 if str(col).lower() == FULLDESC_COLUMN 
+            else col
+            for col in select_columns
+        ]
+
+        return select_columns
+    
+    # 2. агрегируем факты перед передачей в base_agg
+    def _buld_base_pre_agg(self, rows, columns_data, selector_data, base_req, pre_agg_config, base_facts_list: list[str] = None): # JSON_DATASET
+        """
+        Build base_pre_agg subquery with SUM(CASE ...) expressions per base fact.
+        Aggregates data sequentially by: periods -> markets -> products
+        """
+
+        # запрашиваем способы агрегации фактов для базовых фактов из справочника фактов
+        fact_aggr_methods = self._get_fact_aggregation_methods(base_facts_list)
+
+        # текущий источник данных для подзапроса агрегации
+        current_source = base_req
+
+        # агрегируем по периодам
+        if pre_agg_config["per_pre_agg_needed"]:
+            current_source = self._aggregate_by_period(
+                rows=rows,
+                columns_data=columns_data,
+                selector_data=selector_data,
+                source=current_source,
+                fact_aggr_methods=fact_aggr_methods,
+                pre_agg_config=pre_agg_config
+            )
+
+        # # агрегируем по рынкам
+        # if pre_agg_config["mkt_pre_agg_needed"]:
+        #     aggr_mkt_subquery = self._aggregate_by_market(
+        #         dimension='mkt_tag',
+        #         rows=rows,
+        #         columns_data=columns_data,
+        #         selector_data=selector_data,
+        #         source=current_source,
+        #         fact_aggr_methods=fact_aggr_methods,
+        #         aggr_index=1,
+        #         alias='aggr_mkt',
+        #         pre_agg_config=pre_agg_config
+        #     )
+        #     current_source = aggr_mkt_subquery
+
+        # агрегируем по продуктам
+        if pre_agg_config["prod_pre_agg_needed"]:
+            current_source = self._aggregate_by_product(
+                rows=rows,
+                columns_data=columns_data,
+                selector_data=selector_data,
+                source=current_source,
+                fact_aggr_methods=fact_aggr_methods,
+                pre_agg_config=pre_agg_config
+            )
+
+        return current_source
+    
+    # 3. base_agg optimized
+    def _build_base_agg(self, rows, columns_data, selector_data, pre_agg_config, current_source, base_agg_select_aliases, base_facts_list: Optional[list[str]] = None):
+        
+        base_agg_select_columns = rows.copy() 
+
+        # добавляем колонок из columns_data в base_agg_select_columns только для new_json датасетов
+        new_json_flag = getattr(self, '_new_json_flag', False)
+        if new_json_flag and columns_data:
+            for col in columns_data:
+                base_agg_select_columns.append(literal_column(col))
+
+        generated_labels = [] # для передачи базовых фактов фронту
+         
+        columns_data = columns_data + [str(rows[0])] # а если в rows 2 элемента? -- ошибка!
+
+        # формируем словарь с условиями для CASE выражений для колонок из columns_data
+        # Инициализируем temp_tables_info для хранения информации о временных таблицах
+        temp_tables_info = getattr(self, '_temp_tables_info', {})
+        when_conditions, selected_columns, temp_tables_info = self._generate_case_of_selector_conditions(
+            columns_data=columns_data,
+            selector_data=selector_data,
+            pre_agg_config=pre_agg_config,
+            temp_tables_info=temp_tables_info
+        )
+        self._temp_tables_info = temp_tables_info
+
+        # добавляем WHEN комбинации условий для CASE выражений в формате: SUM(CASE WHEN {base_condition} AND {period_condition}
+        case_when_conditions = self._generate_case_expressions(when_conditions, selected_columns)
+
+        # формируем отдельно для условий со значениями селекторов и краткую версию для каждого базового факта
+        target_aliases_list = base_agg_select_aliases
+
+        # если период нуждается в пре-агрегации, заменяем per_tag на per_name AS per_tag
+        if pre_agg_config and pre_agg_config.get("per_pre_agg_needed"):
+            has_per_tag = any(PER_TAG_COLUMN.lower() in str(col).lower() for col in base_agg_select_columns)
+            
+            if has_per_tag:
+                # заменяем per_tag на per_name AS per_tag
+                base_agg_select_columns = [
+                    column('per_name').label('per_tag')
+                    if PER_TAG_COLUMN.lower() in str(col).lower()
+                    else col
+                    for col in base_agg_select_columns
+                ]
+
+        # если базовый продукт, то делаем замену fulldesc AS prod_name
+        if pre_agg_config and pre_agg_config.get("prod_pre_agg_needed"):
+            has_prod_name = any(PROD_NAME_COLUMN.lower() in str(col).lower() for col in base_agg_select_columns)
+        
+            if has_prod_name:
+                # заменяем prod_name на fulldesc AS prod_name
+                base_agg_select_columns = [
+                    column('fulldesc').label('prod_name') 
+                    if PROD_NAME_COLUMN.lower() in str(col).lower() 
+                    else col
+                    for col in base_agg_select_columns
+                ]
+
+        # итерируемся по всем базовым фактам
+        for base_fact in base_facts_list:
+            # В базовом SELECT мы создали алиасы: source_column AS ext_code (если source_column != ext_code)
+            # Поэтому в CASE выражениях используем ext_code (base_fact), а не source_data_column
+            # Это позволяет избежать ошибки "aggregate function inside another aggregate function" в ClickHouse
+            
+            # итерируемся по всем условиям со значениями селекторов
+            for condition_key, expression in case_when_conditions.items():
+
+                # получаем alias для колонки из ALIAS_COLUMNS_FACTS
+                alias = ALIAS_COLUMNS_FACTS.get(condition_key)
+
+                if alias is None:
+                    logger.warning(f"No alias found for condition: {condition_key}")
+                    continue
+
+                # label для колонки с обычным селектором
+                label = f"{base_fact}_{alias}"
+                
+                # формируем колонку вместе с label для select
+                # Используем base_fact (ext_code) как имя колонки из базового SELECT
+                # Если source_data_column != ext_code, то в базовом SELECT был создан алиас: source_column AS ext_code
+                base_agg_select_columns.append(
+                    literal_column(f"{expression} THEN {base_fact} END)").label(label.upper())
+                )
+                # сохраняем label в список для select
+                target_aliases_list.append(label.upper())
+
+                # сохраняем label в список для передачи фронту
+                generated_labels.append(label.upper())
+
+        # копируем rows для добавления колонок из columns_data
+        rows_copy = rows.copy()
+
+        # добавляем колонок из columns_data в rows_copy только для new_json датасетов
+        new_json_flag = getattr(self, '_new_json_flag', False)
+        
+        if new_json_flag and columns_data:
+            for col in columns_data:
+                rows_copy.append(literal_column(col))
+        
+        query =  (
+            select(*base_agg_select_columns)
+            .select_from(current_source)
+            .group_by(*rows_copy)
+        )
+
+        return query, generated_labels
+    
+    def _generate_case_of_selector_conditions(self, columns_data, #JSON_DATASET
+                                selector_data=None,
+                                pre_agg_config=None,
+                                temp_tables_info: dict = None):
+        """
+        Generate dictionary with selector column IN (selected_values) for all selectors on a dashboard.
+        For large lists (> TEMP_TABLE_THRESHOLD), uses subquery SELECT from temporary table instead of direct IN.
+        Example result: {'products': 'prod_tag IN ('value1', 'value2', 'value3')', 
+                         'products_100': 'prod_tag IN (SELECT value FROM tmp_table)', 
+                         'period': 'per_tag IN ('value1', 'value2', 'value3')', 
+                         'comparison_period': 'per_tag IN ('value1', 'value2', 'value3')'}
+        """
+        if temp_tables_info is None:
+            temp_tables_info = {}
+        
+        # подготавливаем данные для проверки prod_tag IN для базовых продуктов
+        in_basic_product_values = pre_agg_config.get("then_concat_parts_product")
+        in_basic_product_values_100 = pre_agg_config.get("then_concat_parts_product_100")
+    
+        # создаем словарь, где ключ - это колонка из json_structure, а значение - это список из пар (список выбранных значений селектора, ключ селектора)
+        column_mappings = {
+            PRODUCT_COLUMN.lower(): [
+                (in_basic_product_values if selector_data.get('basic_selected_products') else selector_data.get("selected_products"), SelectorKeys.PRODUCTS),
+                (in_basic_product_values_100 if selector_data.get('basic_selected_products_100') else selector_data.get("selected_products_100"), SelectorKeys.PRODUCTS_100)
+            ],
+            PERIOD_COLUMN_NAME.lower(): [
+                (['period'] if len(selector_data.get("period_list")) > 1 and selector_data.get("group_by_period") else selector_data.get("period_list"), SelectorKeys.PERIOD),
+                (['comparison_period'] if len(selector_data.get("comparison_period_list")) > 1 and selector_data.get("group_by_period") else selector_data.get("comparison_period_list"), SelectorKeys.COMPARISON_PERIOD)
+            ],
+            MARKET_COLUMN.lower(): [
+                (selector_data.get("selected_markets"), SelectorKeys.MARKETS),
+                (selector_data.get("selected_markets_100"), SelectorKeys.MARKETS_100)
+            ]
+        }
+
+        when_conditions = {}
+        selected_columns = []
+
+        # итерируемся по всем колонкам из json_structure
+        for column_name, selectors_info in column_mappings.items():
+            if column_name in columns_data: # что будет, если добавить сюда еще колонку из rows?
+                selected_columns.append(column_name)
+                for selector_list, selector_key in selectors_info:
+                    if selector_list and selector_list != [NO_SELECTOR]: #если селектор не пустой и не равен NO_SELECTOR
+                        # Для больших списков создаем временную таблицу и используем подзапрос
+                        if isinstance(selector_list, list) and len(selector_list) > TEMP_TABLE_THRESHOLD:
+                            table_name = f"tmp_{column_name}_{selector_key}_{uuid.uuid4().hex[:8]}"
+                            temp_tables_info[table_name] = {
+                                'values': list(set(v for v in selector_list if v is not None))
+                            }
+                            when_conditions[selector_key] = f"{column_name} IN (SELECT value FROM {table_name})"
+                        else:
+                            # Для маленьких списков используем прямой IN
+                            when_conditions[selector_key] = f"{column_name} IN ({self._format_for_sql_in(selector_list)})"
+        
+        return when_conditions, selected_columns, temp_tables_info
+
+    @staticmethod
+    def _format_for_sql_in(value, temp_table_name: str = None): #JSON_DATASET
+        """
+        Convert list or single value to SQL IN format string with proper quotes.
+        For large lists (> TEMP_TABLE_THRESHOLD), returns a subquery SELECT from temporary table.
+        """
+        if isinstance(value, list): #если переданное значение - список, то обернем каждое значение в кавычки
+            # Use subquery for large lists if temp table is provided
+            if temp_table_name and len(value) > TEMP_TABLE_THRESHOLD:
+                return f"(SELECT value FROM {temp_table_name})"
+            # For small lists, use direct IN clause
+            quoted_values = [f"'{str(item).replace(chr(39), chr(39)+chr(39))}'" for item in value]
+            return ', '.join(quoted_values) #возвращаем множество значений, через запятую
+        else:
+            return f"'{str(value).replace(chr(39), chr(39)+chr(39))}'" #возвращаем одно значение
+    
+    @staticmethod
+    def _generate_case_expressions(when_conditions, selected_columns): #JSON_DATASET
+        """Generate dictionary with all SUM(CASE WHEN combinations for the given conditions
+           Example result: {'products': 'SUM(CASE WHEN prod_tag IN ('value1'...) AND per_tag IN ('value1'...)', -- period selector
+                            'products_100': 'SUM(CASE WHEN prod_tag IN ('value1'...) AND per_tag IN ('value1'...)',} -- comparison period selector
+        """
+
+        case_when_conditions = {}
+
+        # если выбрано одно значение в columns
+        if len(selected_columns) == 1:
+            if selected_columns[0] == PRODUCT_COLUMN:
+                for key in [SelectorKeys.PRODUCTS, SelectorKeys.PRODUCTS_100]:
+                    if key in when_conditions:
+                        case_when_conditions[frozenset([key])] = f"SUM(CASE WHEN {when_conditions[key]}"
+            elif selected_columns[0] == MARKET_COLUMN:
+                for key in [SelectorKeys.MARKETS, SelectorKeys.MARKETS_100]:
+                    if key in when_conditions:
+                        case_when_conditions[frozenset([key])] = f"SUM(CASE WHEN {when_conditions[key]}"
+            elif selected_columns[0] == PERIOD_COLUMN_NAME:
+                for key in [SelectorKeys.PERIOD, SelectorKeys.COMPARISON_PERIOD]:
+                    if key in when_conditions:
+                        case_when_conditions[frozenset([key])] = f"SUM(CASE WHEN {when_conditions[key]}"
+        # если выбрано 2 значения в columns
+        elif len(selected_columns) == 2:
+            # для продукта и рынка
+            if selected_columns[0] in [PRODUCT_COLUMN, MARKET_COLUMN] and selected_columns[1] in [PRODUCT_COLUMN, MARKET_COLUMN]:
+                for key in [SelectorKeys.PRODUCTS, SelectorKeys.PRODUCTS_100]:
+                    if key in when_conditions:
+                        for key2 in [SelectorKeys.MARKETS, SelectorKeys.MARKETS_100]:
+                            if key2 in when_conditions:
+                                case_when_conditions[frozenset([key, key2])] = f"SUM(CASE WHEN {when_conditions[key]} AND {when_conditions[key2]}"
+            # для продукта и периода
+            elif selected_columns[0] in [PRODUCT_COLUMN, PERIOD_COLUMN_NAME] and selected_columns[1] in [PRODUCT_COLUMN, PERIOD_COLUMN_NAME]:
+                for key in [SelectorKeys.PRODUCTS, SelectorKeys.PRODUCTS_100]:
+                    if key in when_conditions:
+                        for key2 in [SelectorKeys.PERIOD, SelectorKeys.COMPARISON_PERIOD]:
+                            if key2 in when_conditions:
+                                case_when_conditions[frozenset([key, key2])] = f"SUM(CASE WHEN {when_conditions[key]} AND {when_conditions[key2]}"
+            # для рынка и периода
+            elif selected_columns[0] in [MARKET_COLUMN, PERIOD_COLUMN_NAME] and selected_columns[1] in [MARKET_COLUMN, PERIOD_COLUMN_NAME]:
+                for key in [SelectorKeys.MARKETS, SelectorKeys.MARKETS_100]:
+                    if key in when_conditions:
+                        for key2 in [SelectorKeys.PERIOD, SelectorKeys.COMPARISON_PERIOD]:
+                            if key2 in when_conditions:
+                                case_when_conditions[frozenset([key, key2])] = f"SUM(CASE WHEN {when_conditions[key]} AND {when_conditions[key2]}"
+        elif len(selected_columns) == 3:
+            # получаем ключи для продукта, рынка и периода
+            product_keys = [k for k in [SelectorKeys.PRODUCTS, SelectorKeys.PRODUCTS_100] if k in when_conditions]
+            market_keys = [k for k in [SelectorKeys.MARKETS, SelectorKeys.MARKETS_100] if k in when_conditions]
+            period_keys = [k for k in [SelectorKeys.PERIOD, SelectorKeys.COMPARISON_PERIOD] if k in when_conditions]
+
+            # итерируемся по всем комбинациям ключей
+            for prod_key in product_keys:
+                for market_key in market_keys:
+                    for period_key in period_keys:
+                        combined_condition = f"SUM(CASE WHEN {when_conditions[prod_key]} AND {when_conditions[market_key]} AND {when_conditions[period_key]}"
+                        case_when_conditions[frozenset([prod_key, market_key, period_key])] = combined_condition
+        else:
+            raise ValueError(f"В Columns в датасете должно быть 1, 2 или 3 значения, сейчас: {len(selected_columns)}")
+
+        return case_when_conditions
+
+    def _get_fact_column_mapping(self): # JSON_DATASET
+        """
+        Get mapping from ext_code to source_data_column (or ext_code if source_data_column is NULL).
+        Returns dict mapping ext_code to actual column name to use in SQL queries.
+        """
+        if not self.base_fact_codes:
+            return {}
+
+        engine = db.session.get_bind()
+        stmt = select(
+            BiFactList.ext_code,
+            BiFactList.source_data_column
+        ).where(
+            BiFactList.fact_type == "Базовый",
+            BiFactList.ext_code.in_(self.base_fact_codes)
+        )
+
+        column_mapping = {}
+        with engine.connect() as conn:
+            db_rows = conn.execute(stmt).mappings()
+            for row in db_rows:
+                ext_code = row["ext_code"]
+                source_data_column = row["source_data_column"]
+                # Используем source_data_column если он задан, иначе ext_code
+                column_mapping[ext_code] = source_data_column if source_data_column else ext_code
+
+        return column_mapping
+
+    def _get_fact_aggregation_methods(self, base_facts_list: list[str] = None): # JSON_DATASET
+        """
+        Query fact aggregation methods from BiFactList directory.
+        Returns dict mapping ext_code to tuple of (aggr_per, aggr_mkt, aggr_prod, source_data_column).
+        Uses ext_code as key to avoid conflicts when multiple facts share the same source_data_column.
+        """
+
+        fact_codes_to_query = base_facts_list if base_facts_list else self.base_fact_codes
+
+        if not fact_codes_to_query:
+            return {}
+
+        engine = db.session.get_bind()
+        stmt = select(
+            BiFactList.ext_code,
+            BiFactList.aggr_per,
+            BiFactList.aggr_mkt,
+            BiFactList.aggr_prod,
+            BiFactList.source_data_column
+        ).where(
+            BiFactList.fact_type == "Базовый",
+            BiFactList.ext_code.in_(fact_codes_to_query) # фильтруем только выбранные факты
+        )
+
+        # получаем способы агрегации фактов из справочника фактов
+        with engine.connect() as conn:
+            db_rows = conn.execute(stmt).mappings()
+            rows_list = list(db_rows)
+
+            # делаем маппинг ext_code -> (aggr_per, aggr_mkt, aggr_prod, source_data_column)
+            # Используем ext_code как ключ, чтобы избежать конфликтов при одинаковых source_data_column
+            fact_aggr_methods = {}
+
+            # проверяем, что все функции агрегации являются валидными
+            for row in rows_list:
+                ext_code = row["ext_code"]
+                aggr_per = row["aggr_per"]
+                aggr_mkt = row["aggr_mkt"]
+                aggr_prod = row["aggr_prod"]
+                source_data_column = row["source_data_column"]
+
+                # проверка валидного значения агрегации
+                if aggr_per not in VALID_AGG_FUNCTIONS:
+                    raise ValueError(f"Invalid aggregation function for period: {aggr_per}")
+                if aggr_mkt not in VALID_AGG_FUNCTIONS:
+                    raise ValueError(f"Invalid aggregation function for market: {aggr_mkt}")
+                if aggr_prod not in VALID_AGG_FUNCTIONS:
+                    raise ValueError(f"Invalid aggregation function for product: {aggr_prod}")
+
+                # Используем source_data_column если он задан, иначе ext_code
+                column_name = source_data_column if source_data_column else ext_code
+                # Ключ - ext_code (уникальный), значение - (aggr_per, aggr_mkt, aggr_prod, source_data_column)
+                fact_aggr_methods[ext_code] = (aggr_per, aggr_mkt, aggr_prod, column_name)
+        
+        return fact_aggr_methods
+    
+    def _aggregate_by_period(self, rows, columns_data, selector_data, source, fact_aggr_methods, pre_agg_config=None): # JSON_DATASET
+        """Simple aggregation by period dimension."""
+
+        # создаем CASE для per_name
+        case_expr = self._create_period_case(selector_data)
+        
+        # заменяем per_name с CASE
+        rows_aggr = self._replace_column_with_case(rows, 'per_name', case_expr)
+        columns_data_aggr = self._replace_column_with_case(columns_data, 'per_name', case_expr)
+        
+        select_columns = [text(str(r)) for r in rows_aggr] + [text(str(c)) for c in columns_data_aggr]
+        
+        # расширим колонки select если обрабатываем базовые продукты
+        if pre_agg_config and pre_agg_config.get("prod_pre_agg_needed"):
+            # проверяем, какие колонки есть в source и добавляем их в select_columns
+            product_columns_to_carry = [
+                PROD_NAME_COLUMN.lower(),
+                PROD_LEVEL_COLUMN.lower(),
+                FULLDESC_COLUMN.lower(),
+                FULLDESC_SPLITTED_COLUMN.lower()
+            ]
+            
+            for col_name in product_columns_to_carry:
+                # добавляем колонку в select_columns только если ее нет в select_columns
+                if not any(col_name in str(sc).lower() for sc in select_columns):
+                    select_columns.append(literal_column(col_name))
+        
+        group_by_columns = [text(str(i + 1)) for i in range(len(select_columns))]
+        
+        # добавляем агрегированные факты
+        # fact_code - это ext_code, agg_methods - это (aggr_per, aggr_mkt, aggr_prod, source_data_column)
+        for fact_code, agg_methods in fact_aggr_methods.items():
+            aggr_per, aggr_mkt, aggr_prod, source_data_column = agg_methods
+            # Используем ext_code (fact_code) как имя колонки из предыдущего подзапроса
+            # Если source_data_column != ext_code, то в базовом SELECT был создан алиас: source_column AS ext_code
+            # Поэтому используем ext_code, а не source_data_column
+            select_columns.append(literal_column(f"{aggr_per}({fact_code})").label(fact_code))
+        
+        return select(*select_columns).select_from(source).group_by(*group_by_columns).alias('aggr_per')
+
+    def _create_period_case(self, selector_data): # JSON_DATASET
+        """Create CASE expression for period mapping based on selector data.
+        Example result: 'CASE WHEN per_name IN ('value1'...) THEN 'period' WHEN per_name IN ('value2'...) THEN 'comparison_period' END AS per_name'"""
+        period_list = selector_data.get('period_list', [])
+        comparison_period_list = selector_data.get('comparison_period_list', [])
+        
+        case_parts = []
+        if period_list:
+            case_parts.append(f"WHEN per_name IN ({self._format_for_sql_in(period_list)}) THEN 'period'")
+        if comparison_period_list:
+            case_parts.append(f"WHEN per_name IN ({self._format_for_sql_in(comparison_period_list)}) THEN 'comparison_period'")
+        
+        if not case_parts:
+            raise ValueError("At least one period selector must be provided")
+        
+        return f"CASE {' '.join(case_parts)} END AS per_name"
+    
+    def _aggregate_by_product(self, rows, columns_data, selector_data, source, fact_aggr_methods, pre_agg_config):
+        """
+        Complex aggregation by product dimension.
+        Handles:
+        - basic_selected_products hierarchy
+        - fulldesc CASE expression
+        - prod_name, prod_level, prod_hier_level columns
+        """
+
+        select_columns = list(rows)+ [column(c) for c in columns_data]
+
+        # добавляем колонки 
+        has_prod_name = any(PROD_NAME_COLUMN.lower() in str(col).lower() for col in select_columns)
+
+        if not has_prod_name:
+            select_columns.append(sa.null().label(PROD_NAME_COLUMN.lower()))
+
+        # преобразовываем колонки
+        transformed_columns = []
+
+        for col in select_columns:
+            col_str = str(col).lower()
+
+            col_name = col.name.lower() if hasattr(col, 'name') and col.name else col_str
+            
+            # заменяем prod_name на NULL
+            if col_name == PROD_NAME_COLUMN.lower():
+                transformed_columns.append(sa.null().label(PROD_NAME_COLUMN.lower()))
+            # # заменяем prod_tag на FULLDESC
+            # elif col_name == PRODUCT_COLUMN.lower():
+            #     transformed_columns.append(literal_column(FULLDESC_COLUMN.lower()).label(PRODUCT_COLUMN.lower()))
+            # пропускаем prod_level и fulldesc_splitted полностью
+            elif col_name == PROD_LEVEL_COLUMN.lower():
+                continue  # пропускаем эту колонку
+            elif col_name == FULLDESC_SPLITTED_COLUMN.lower():
+                continue  # пропускаем эту колонку
+            else:
+                # оставляем колонку как есть
+                transformed_columns.append(col) #(text(str(col)))
+
+        select_columns = transformed_columns
+
+        group_by_columns = [text(str(i + 1)) for i in range(len(select_columns))]
+        
+        # добавляем агрегированные факты
+        # fact_code - это ext_code, agg_methods - это (aggr_per, aggr_mkt, aggr_prod, source_data_column)
+        for fact_code, agg_methods in fact_aggr_methods.items():
+            aggr_per, aggr_mkt, aggr_prod, source_data_column = agg_methods
+            # Используем ext_code (fact_code) как имя колонки из предыдущего подзапроса
+            # Если source_data_column != ext_code, то в базовом SELECT был создан алиас: source_column AS ext_code
+            # Поэтому используем ext_code, а не source_data_column
+            select_columns.append(literal_column(f"{aggr_prod}({fact_code})").label(fact_code))
+        
+        return select(*select_columns).select_from(source).group_by(*group_by_columns).alias('aggr_prod')
+
+    def _create_prod_tag_case(self, selector_data): # JSON_DATASET
+        """Create CASE for prod_tag (complex product logic)."""
+    
+        basic_selected_products = selector_data.get('basic_selected_products', [])
+        basic_selected_products_100 = selector_data.get('basic_selected_products_100', [])
+        selected_products = selector_data.get('selected_products', [])
+        selected_products_100 = selector_data.get('selected_products_100', [])
+        
+        case_whens = []
+        
+        if basic_selected_products:
+            product_condition = self._build_product_condition(basic_selected_products)
+            if product_condition is not None:
+                case_whens.append((product_condition, literal('product')))
+        elif selected_products:
+            # продукты выбраны из селектора
+            temp_tables_info = getattr(self, '_temp_tables_info', {})
+            self._temp_tables_info = temp_tables_info
+            product_condition = self._get_in_condition_or_subquery(column('prod_tag'), selected_products, temp_tables_info)
+            if product_condition is not None:
+                case_whens.append((product_condition, column('prod_tag')))
+            self._temp_tables_info = temp_tables_info
+            
+        if basic_selected_products_100:
+            product100_condition = self._build_product_condition(basic_selected_products_100)
+            if product100_condition is not None:
+                case_whens.append((product100_condition, literal('product100')))
+        elif selected_products_100:
+            # продукты 100 выбраны из селектора
+            temp_tables_info = getattr(self, '_temp_tables_info', {})
+            self._temp_tables_info = temp_tables_info
+            product100_condition = self._get_in_condition_or_subquery(column('prod_tag'), selected_products_100, temp_tables_info)
+            if product100_condition is not None:
+                case_whens.append((product100_condition, column('prod_tag')))
+            self._temp_tables_info = temp_tables_info
+        
+        if not case_whens:
+            raise ValueError("At least one product selector must be provided")
+
+        prod_tag_case = case(*case_whens).label('prod_tag')
+
+        # здесь нужно после THEN поставить 'product' или '100_product', если basic_selected_products_100, selected_products_100
+        return prod_tag_case
+    
+    def _build_product_condition(self, basic_products): # JSON_DATASET
+        """
+        Build WHERE condition for product filtering using SQLAlchemy.
+        Returns SQLAlchemy expression that can be used in CASE or WHERE.
+        
+        Args:
+            basic_products: List of product groups from basic_selected_products
+            
+        Returns:
+            sqlalchemy.sql.elements.BooleanClauseList: OR condition of all product groups
+        """
+        
+        if not basic_products:
+            return None
+        # CASE 
+        # WHEN (fulldesc_splitted[2] = 'Beer' AND fulldesc_splitted[4] = 'Efes' AND prod_level = 5) THEN CONCAT('Beer', '-', 'Efes') 
+        # WHEN (fulldesc_splitted[1] = prod_name_0 AND fulldesc_splitted[3] = prod_name_1 AND prod_level = 4) THEN CONCAT(prod_name_0, '-', prod_name_1) 
+        # WHEN (fulldesc_splitted[2] = prod_name_0 AND fulldesc_splitted[4] = prod_name_1 AND prod_level = 3) THEN CONCAT(prod_name_0, '-', prod_name_1) 
+        # END AS fulldesc,
+
+        cleaned_products = self._parse_basic_products(basic_products)
+
+        product_or_conditions = []
+
+        for group_dict in cleaned_products:
+            # формируем AND условия для этой группы
+            conditions = []
+            final_prod_level = None
+            
+            for prod_dict in group_dict:
+                prod_name = prod_dict.get(PROD_NAME_COLUMN)
+                prod_level = prod_dict.get(PROD_LEVEL_COLUMN)
+                prod_level_name = prod_dict.get(PROD_LEVEL_NAME_COLUMN)
+                
+                if prod_name is None or prod_level is None:
+                    continue
+
+                # для второй и последующих групп пропускаем элементы с prod_level == 1
+                if len(group_dict) > 1 and prod_level == 1:
+                    continue
+                
+                index = prod_level
+                final_prod_level = prod_level
+
+                # для первого и последнего уровня продукта, используем index = 1
+                if prod_level == 1 or prod_level_name == "ITEM":
+                    index = 1
+                else:
+                    index = index - 1
+                
+                # добавляем условие: fulldesc_splitted[index] = 'prod_name'
+                conditions.append(
+                    text(f"{FULLDESC_SPLITTED_COLUMN}[{index}]") == literal(prod_name)
+                )
+            
+            # добавляем условие для уровня продукта
+            if final_prod_level is not None:
+                conditions.append(
+                    column('prod_level') == final_prod_level
+                )
+            
+            # объединяем условия для этой группы с AND
+            if conditions:
+                group_condition = sa.and_(*conditions) if len(conditions) > 1 else conditions[0]
+                product_or_conditions.append(group_condition)
+
+        if not product_or_conditions:
+            return None
+        
+        return sa.or_(*product_or_conditions) if len(product_or_conditions) > 1 else product_or_conditions[0]
+
+    def _replace_column_with_case(self, columns, target_column, case_expr): # JSON_DATASET
+        """
+        Replace target column with CASE expression in column list.
+        Returns new list without modifying original.
+        Example result: [mkt_tag', 'prod_tag', 'CASE WHEN per_name IN ('value1'...) THEN 'period' WHEN per_name IN ('value2'...) THEN 'comparison_period' END AS per_name']
+        """
+        from sqlalchemy import text
+
+        result = []
+        for column in columns:
+            if str(column) == target_column:
+                result.append(case_expr)
+            else:
+                result.append(text(str(column)))
+        return result
+    
+    def _get_datasource_for_selectors(self, selector: str): # JSON_DATASET and check_selectors api
+        """Get and validate datasource for getting selector data"""    
+        from superset.daos.datasource import DatasourceDAO
+
+        datasource_id = get_dataset_by_name(SELECTOR_DATASOURCES.get(selector))
+        if not datasource_id:
+            raise ValueError(f"Missing datasource_id for {selector} selector")
+        
+        datasource_type = DATASOURCE_TYPE
+        if not datasource_type:
+            raise ValueError(f"Missing datasource_type for {selector} selector")
+        
+        try:
+            datasource = DatasourceDAO.get_datasource(
+                DatasourceType(datasource_type), datasource_id
+            )
+            datasource.raise_for_access()
+            return datasource
+        except Exception as ex:
+            raise ValueError(f"Failed to get datasource for {selector}: {str(ex)}") from ex
+        
+    def _process_period_selector(self, selector, datasource, selector_filters): # JSON_DATASET
+        """Process period selector based on selector type and selected period"""
+        selected_period = selector.get("selected_period")
+        period_selector_type = selector.get("period_selector_type")
+        
+        if selected_period and selected_period != NO_SELECTOR:
+            if period_selector_type == 'Predefined':
+                if selected_period in PERIOD_MAPPING_SELECTOR:
+                    return datasource.get_periods_by_selected_value(
+                        selected_period=selected_period,
+                        period_column_name=PERIOD_COLUMN_NAME.upper(),
+                        selector_filters=selector_filters
+                    )
+            elif period_selector_type == 'Custom':
+                return datasource.get_custom_periods_by_selected_value(
+                    selected_period=selected_period,
+                    period_column_name=PERIOD_COLUMN_NAME.upper(),
+                    selector_filters=selector_filters
+                )
+            else:
+                raise ValueError(f"Unexpected period selector type: {period_selector_type}")
+        return []
+    
+    def _process_comparison_period_selector(self, selector, datasource, period_list, selector_filters, group_by_period=False, selected_period=None): # JSON_DATASET
+        """Process comparison period selector based on selector type and selected comparison period"""
+        
+        selected_comparison_period = selector.get("selected_comparison_period")
+        comparison_period_selector_type = selector.get("comparison_period_selector_type")
+        
+        if selected_comparison_period != NO_SELECTOR:
+            if comparison_period_selector_type == 'Predefined':
+                if selected_comparison_period == COMPARISON_PERIOD_TYPES['ANALOGOUS']['value']:
+                    return datasource.get_comparison_periods_year_analogous(
+                        selected_periods=period_list,
+                        period_column_name=PERIOD_COLUMN_NAME.upper(),
+                        selector_filters=selector_filters
+                    )
+                elif selected_comparison_period == COMPARISON_PERIOD_TYPES['PREVIOUS']['value']:
+                    if group_by_period and selected_period in ('YTD_month', 'YTD_week'):
+                        return datasource.get_comparison_periods_year_analogous(
+                            selected_periods=period_list,
+                            period_column_name=PERIOD_COLUMN_NAME.upper(),
+                            selector_filters=selector_filters
+                        )
+                    return datasource.get_comparison_periods_previous(
+                        selected_periods=period_list,
+                        period_column_name=PERIOD_COLUMN_NAME.upper(),
+                        selector_filters=selector_filters,
+                        group_by_period=group_by_period
+                    )
+            elif comparison_period_selector_type == 'Custom':
+                return datasource.get_custom_periods_by_selected_value(
+                    selected_period=selected_comparison_period,
+                    period_column_name=PERIOD_COLUMN_NAME.upper(),
+                    selector_filters=selector_filters
+                )
+            else:
+                raise ValueError(f"Unexpected comparison period selector type: {comparison_period_selector_type}")
+        return []
+    
+    def _get_in_condition_or_subquery(self, column_expr, values: list, temp_tables_info: dict = None) -> ColumnElement:
+        """
+        Returns IN condition or subquery for large lists.
+        For lists > TEMP_TABLE_THRESHOLD, returns subquery from temp table.
+        For smaller lists, returns direct IN condition.
+        """
+        if not values:
+            return None
+        
+        unique_values = list(set(v for v in values if v is not None))
+        if not unique_values:
+            return None
+        
+        # Use subquery for large lists
+        if len(unique_values) > TEMP_TABLE_THRESHOLD and temp_tables_info is not None:
+            table_name = f"tmp_{uuid.uuid4().hex[:8]}"
+            temp_tables_info[table_name] = {
+                'values': unique_values
+            }
+            # Return subquery condition using TextAsFrom for temp table
+            # Table will be created at execution time, so we use TextAsFrom to reference it
+            subquery_sql = f"SELECT value FROM {table_name}"
+            subquery = sa.select(sa.literal_column('value')).select_from(
+                TextAsFrom(text(subquery_sql), []).alias(f"temp_{table_name}")
+            )
+            return column_expr.in_(subquery)
+        else:
+            # Use direct IN for small lists
+            return column_expr.in_(unique_values)
+    
+    def _add_filter_to_query(self, column_name, values, where_conditions, column_mapping, temp_tables_info: dict = None): # JSON_DATASET
+        """
+        Add filters to a base_req query WHERE clause based on column name and values.
+        For large lists (> TEMP_TABLE_THRESHOLD), uses temporary table with JOIN instead of IN clause.
+        """
+        if not values:
+            return
+        
+        unique_values = list(set(v for v in values if v is not None))
+        if not unique_values:
+            return
+        
+        # Use temporary table for large lists
+        use_temp_table = len(unique_values) > TEMP_TABLE_THRESHOLD
+        
+        if use_temp_table and temp_tables_info is not None:
+            # Generate unique table name
+            table_name = f"tmp_{column_name.lower()}_{uuid.uuid4().hex[:8]}"
+            temp_tables_info[table_name] = {
+                'values': unique_values
+            }
+            # Will be joined later, just mark for creation
+            where_conditions.append({
+                'type': 'temp_table_join',
+                'table_name': table_name,
+                'column': column_mapping[column_name],
+                'temp_column': 'value'
+            })
+        else:
+            # Use direct IN clause for small lists
+            where_conditions.append(
+                column(column_mapping[column_name]).in_(unique_values)
+            )
+    
+    @property
+    def is_json_dataset(self) -> bool: # JSON_DATASET
+        """Check if the dataset is a JSON dataset"""
+        return self.sql and self.sql.strip().startswith(JSON_PREFIX)
+    
+    @property
+    def json_structure(self) -> dict[str, Any]: # JSON_DATASET
+        """Extract JSON structure from the sql field"""
+        if not self.is_json_dataset:
+            return None
+        try:
+            json_str = self.sql.strip()[len(JSON_PREFIX):].strip()
+            return json.loads(json_str)
+        except:
+            None
 
 
 sa.event.listen(SqlaTable, "before_update", SqlaTable.before_update)

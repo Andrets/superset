@@ -14,16 +14,22 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-from flask import g, Response
-from flask_appbuilder.api import expose, safe
-from flask_jwt_extended.exceptions import NoAuthorizationError
+import logging
 
+from flask import g, Response, current_app
+from flask_appbuilder.api import expose, safe, rison
+from flask_jwt_extended.exceptions import NoAuthorizationError
+from sqlalchemy.orm import Session, Query
+
+import superset.korus_plugin.custom_models as ka
 from superset.views.base_api import BaseSupersetApi
 from superset.views.users.schemas import UserResponseSchema
 from superset.views.utils import bootstrap_user_data
+from superset import appbuilder
 
 user_response_schema = UserResponseSchema()
 
+logger = logging.getLogger(__name__)
 
 class CurrentUserRestApi(BaseSupersetApi):
     """An API to get information about the current user"""
@@ -60,6 +66,17 @@ class CurrentUserRestApi(BaseSupersetApi):
                 return self.response_401()
         except NoAuthorizationError:
             return self.response_401()
+        user_id: int = g.user.id
+        user_ext: bool | None = None
+        with current_app.app_context():
+            sess: Session = appbuilder.get_session
+            q = (sess.query(ka.ExtIntUser.is_external)
+                                    .filter(ka.ExtIntUser.id == user_id)
+                                    .first())
+            if q:
+                user_ext = q[0]
+
+        g.user.is_external = user_ext
 
         return self.response(200, result=user_response_schema.dump(g.user))
 
@@ -93,3 +110,4 @@ class CurrentUserRestApi(BaseSupersetApi):
             return self.response_401()
         user = bootstrap_user_data(g.user, include_perms=True)
         return self.response(200, result=user)
+

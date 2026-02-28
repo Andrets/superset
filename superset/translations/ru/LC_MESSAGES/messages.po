@@ -1743,7 +1743,7 @@ msgstr ""
 
 #: superset-frontend/src/components/AlteredSliceTag/index.jsx:202
 msgid "Altered"
-msgstr "Измененено"
+msgstr "Изменено"
 
 #: superset-frontend/src/components/Datasource/DatasourceEditor.jsx:1005
 #, fuzzy
@@ -10235,8 +10235,7 @@ msgstr "Нет данных"
 #: superset-frontend/plugins/plugin-chart-echarts/src/BigNumber/BigNumberViz.tsx:191
 msgid "No data after filtering or data is NULL for the latest time record"
 msgstr ""
-"Нет данных после фильтрации или данные отсутствуют за последний отрезок "
-"времени"
+"0"
 
 #: superset/commands/dashboard/importers/v0.py:304
 msgid "No data in file"
@@ -20321,3 +20320,13 @@ msgstr "год"
 #: superset-frontend/plugins/plugin-chart-echarts/src/Timeseries/transformProps.ts:578
 msgid "zoom area"
 msgstr ""
+
+#: superset/dashboards/api.py:750
+#, python-format
+msgid "dashboard"
+msgstr "дашборд"
+
+#: superset/dashboards/api.py:750
+#, python-format
+msgid "export"
+msgstr "экспорт"

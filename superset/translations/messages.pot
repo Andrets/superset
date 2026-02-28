@@ -19213,3 +19213,13 @@ msgstr ""
 #: superset-frontend/plugins/plugin-chart-echarts/src/Timeseries/transformProps.ts:578
 msgid "zoom area"
 msgstr ""
+
+#: superset/dashboards/api.py:750
+#, python-format
+msgid "dashboard"
+msgstr ""
+
+#: superset/dashboards/api.py:750
+#, python-format
+msgid "export"
+msgstr ""

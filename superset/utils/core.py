@@ -196,6 +196,83 @@ class QueryObjectFilterClause(TypedDict, total=False):
     grain: str | None
     isExtra: bool | None
 
+class FactConfig(TypedDict):
+    datasource_id: int
+    datasource_type: str
+    row_id: int
+
+
+class SelectorOptions(TypedDict):
+    value: str
+    label: str
+    available: bool
+
+
+class Selector(TypedDict):
+    type_selector: str
+    label_selector: str
+    selected_period: str | None
+    avaliable_periods: list[SelectorOptions] | None
+    available_markets: list[dict] | None
+    available_products: list[dict] | None
+    available_markets_100: list[dict] | None
+    available_products_100: list[dict] | None
+    available_comparison_period: list[dict] | None
+    selected_markets: list[str] | None
+    selected_markets_100: list[str] | None
+    selected_products: list[str] | None
+    selected_products_100: list[str] | None
+    basic_selected_products: list[str] | None
+    basic_selected_products_100: list[str] | None
+    selected_comparison_period: str | None
+    selected_fact: FactConfig | str | None
+    period_type: str | None
+    custom_periods: list[str] | None
+    rls_restriction: dict | None
+
+class SelectorValues(TypedDict):
+    all_periods: list[str]
+    period_list: list[str]
+    comparison_period_list: list[str]
+    all_markets: list[str]
+    selected_markets: list[str]
+    selected_markets_100: list[str]
+    all_products: list[str]
+    selected_products: list[str]
+    selected_products_100: list[str]
+    is_dashboard: bool
+    rls_restriction: dict[str, Any]
+
+class KorusExportInfoSelectorDictItem(TypedDict):
+    key: str
+    label: str
+
+
+class KorusExportInfoSelectorDict(TypedDict):
+    items: list[KorusExportInfoSelectorDictItem] | None
+
+
+class KorusExportInfoSelector(TypedDict):
+    products: KorusExportInfoSelectorDict
+    products_100: KorusExportInfoSelectorDict
+    markets: KorusExportInfoSelectorDict
+    markets_100: KorusExportInfoSelectorDict
+
+
+class KorusExportInfoItem(TypedDict):
+    title: str
+
+
+class KorusExportInfo(TypedDict):
+    dashbord: KorusExportInfoItem
+    chart: KorusExportInfoItem
+    company: KorusExportInfoItem
+    order: KorusExportInfoItem
+    selected_selectors: KorusExportInfoSelector
+
+
+class SelectorRaiting(TypedDict):
+    product_rating: list[str] | None
 
 class ExtraFiltersTimeColumnType(StrEnum):
     TIME_COL = "__time_col"
@@ -1733,6 +1810,18 @@ def remove_duplicates(
             result.append(item)
     return result
 
+def flatten_and_unique( # если появится вложенность > 2, то переписать в рекурсию
+    nested_list
+) -> list:
+    "Flatten nested lists and remove duplicates"
+    flattened = []
+    for item in nested_list:
+        if isinstance(item, list):
+            flattened.extend(item)
+        else:
+            flattened.append(item)
+
+    return list(set(flattened))
 
 @dataclass
 class DateColumn:
@@ -1894,3 +1983,25 @@ def remove_extra_adhoc_filters(form_data: dict[str, Any]) -> None:
         form_data[key] = [
             filter_ for filter_ in value or [] if not filter_.get("isExtra")
         ]
+
+
+def get_database_by_name(db_name) -> int:
+    """Get database by name"""
+    from superset.models.core import Database
+    from superset.extensions import db
+
+    database = db.session.query(Database).filter_by(database_name=db_name).first()
+    if not database:
+        raise ValueError(f"Database '{db_name}' not found")
+    return database.id
+
+
+def get_dataset_by_name(table_name) -> int:
+    """Get a dataset by name out of a SS metadata tables and returns its id"""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.extensions import db
+
+    dataset = db.session.query(SqlaTable).filter_by(table_name=table_name).first()
+    if not dataset:
+        raise ValueError(f"Dataset '{table_name}' not found")
+    return dataset.id

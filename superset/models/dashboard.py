@@ -193,6 +193,35 @@ class Dashboard(AuditMixinNullable, ImportExportMixin, Model):
         return f"/superset/dashboard/{slug or id_}/"
 
     @property
+    def dashboard_description(self) -> str | None:
+        """Получает описание дашборда из extra_meta.dashboard_description"""
+        from superset.extensions import db
+        from superset.korus_plugin import custom_models as km
+        
+        desc_record = (
+            db.session.query(km.DashboardDescription)
+            .filter(km.DashboardDescription.id_dashboard == self.id)
+            .first()
+        )
+        return desc_record.description if desc_record else None
+
+    @property
+    def dashboard_image_url(self) -> str | None:
+        """Возвращает URL для загрузки кастомной картинки дашборда"""
+        from superset.extensions import db
+        from superset.korus_plugin import custom_models as km
+        
+        desc_record = (
+            db.session.query(km.DashboardDescription.id)
+            .filter(km.DashboardDescription.id_dashboard == self.id)
+            .filter(km.DashboardDescription.image.isnot(None))
+            .first()
+        )
+        if desc_record:
+            return f"/api/v1/dashboard/{self.id}/custom_image/"
+        return None
+
+    @property
     def datasources(self) -> set[BaseDatasource]:
         # Verbose but efficient database enumeration of dashboard datasources.
         datasources_by_cls_model: dict[type[BaseDatasource], set[int]] = defaultdict(
@@ -242,7 +271,12 @@ class Dashboard(AuditMixinNullable, ImportExportMixin, Model):
         Returns a thumbnail URL with a HEX digest. We want to avoid browser cache
         if the dashboard has changed
         """
-        return f"/api/v1/dashboard/{self.id}/thumbnail/{self.digest}/"
+        thumbnail_override = None
+        if self.json_metadata:
+            thumbnail_override = json.loads(self.json_metadata or {}).get('thumbnail_override')
+    
+        return thumbnail_override or \
+                f"/api/v1/dashboard/{self.id}/thumbnail/{self.digest}/"
 
     @property
     def changed_by_name(self) -> str:

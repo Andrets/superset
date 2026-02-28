@@ -36,6 +36,7 @@ from superset.daos.exceptions import DAOUpdateFailedError
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import db
 from superset.models.dashboard import Dashboard
+from superset.korus_plugin import custom_models as km
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,14 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
         assert self._model
 
         try:
+            # Проверяем наличие кастомных полей ДО извлечения
+            has_description = "dashboard_description" in self._properties
+            has_image = "dashboard_image" in self._properties
+            
+            # Извлекаем описание и картинку дашборда до основного обновления
+            dashboard_description = self._properties.pop("dashboard_description", None)
+            dashboard_image = self._properties.pop("dashboard_image", None)
+            
             dashboard = DashboardDAO.update(self._model, self._properties, commit=False)
             if self._properties.get("json_metadata"):
                 dashboard = DashboardDAO.set_dash_metadata(
@@ -58,6 +67,31 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                     data=json.loads(self._properties.get("json_metadata", "{}")),
                     commit=False,
                 )
+            
+            # Обрабатываем описание и картинку дашборда
+            # Обновляем только если поля явно переданы
+            if has_description or has_image:
+                desc_record = (
+                    db.session.query(km.DashboardDescription)
+                    .filter(km.DashboardDescription.id_dashboard == dashboard.id)
+                    .first()
+                )
+                
+                if desc_record:
+                    # Обновляем существующую запись только переданными полями
+                    if has_description:
+                        desc_record.description = dashboard_description
+                    if has_image:
+                        desc_record.image = dashboard_image
+                else:
+                    # Создаём новую запись если передано хотя бы одно поле
+                    desc_record = km.DashboardDescription(
+                        id_dashboard=dashboard.id,
+                        description=dashboard_description if has_description else None,
+                        image=dashboard_image if has_image else None,
+                    )
+                    db.session.add(desc_record)
+            
             db.session.commit()
         except DAOUpdateFailedError as ex:
             logger.exception(ex.exception)

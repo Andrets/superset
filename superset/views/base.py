@@ -20,14 +20,11 @@ import dataclasses
 import functools
 import logging
 import os
-import traceback
-from datetime import datetime
-from importlib.resources import files
-from typing import Any, Callable, cast
-
 import simplejson as json
+import traceback
 import yaml
 from babel import Locale
+from datetime import datetime
 from flask import (
     abort,
     flash,
@@ -49,12 +46,9 @@ from flask_babel import get_locale, gettext as __, lazy_gettext as _
 from flask_jwt_extended.exceptions import NoAuthorizationError
 from flask_wtf.csrf import CSRFError
 from flask_wtf.form import FlaskForm
+from importlib.resources import files
 from sqlalchemy import exc
 from sqlalchemy.orm import Query
-from werkzeug.exceptions import HTTPException
-from wtforms import Form
-from wtforms.fields.core import Field, UnboundField
-
 from superset import (
     app as superset_app,
     appbuilder,
@@ -81,6 +75,10 @@ from superset.superset_typing import FlaskResponse
 from superset.translations.utils import get_language_pack
 from superset.utils import core as utils
 from superset.utils.filters import get_dataset_access_filters
+from typing import Any, Callable, cast
+from werkzeug.exceptions import HTTPException
+from wtforms import Form
+from wtforms.fields.core import Field, UnboundField
 
 from .utils import bootstrap_user_data
 
@@ -471,13 +469,25 @@ def refresh_csrf_token(ex: CSRFError) -> FlaskResponse:
 @superset_app.errorhandler(HTTPException)
 def show_http_exception(ex: HTTPException) -> FlaskResponse:
     logger.warning("HTTPException", exc_info=True)
+
+    if request.path == "/superset/404":
+        path = files("superset") / f"static/assets/404.html"
+        return send_file(path, max_age=0), ex.code
+
+    if request.path == "/superset/no-access":
+        path = files("superset") / f"static/assets/403.html"
+        return send_file(path, max_age=0), 403
+
     if (
         "text/html" in request.accept_mimetypes
         and not config["DEBUG"]
         and ex.code in {404, 500}
     ):
-        path = files("superset") / f"static/assets/{ex.code}.html"
-        return send_file(path, max_age=0), ex.code
+        if ex.code == 404:
+            return redirect("/superset/404")
+        else:
+            path = files("superset") / f"static/assets/{ex.code}.html"
+            return send_file(path, max_age=0), ex.code
 
     return json_errors_response(
         errors=[
@@ -489,6 +499,7 @@ def show_http_exception(ex: HTTPException) -> FlaskResponse:
         ],
         status=ex.code or 500,
     )
+
 
 
 # Temporary handler for CommandException; if an API raises a
@@ -519,6 +530,11 @@ def show_command_errors(ex: CommandException) -> FlaskResponse:
 @superset_app.errorhandler(Exception)
 def show_unexpected_exception(ex: Exception) -> FlaskResponse:
     logger.exception(ex)
+    message = utils.error_msg_from_exception(ex)
+    if message == "User object does not have roles":
+        # This is a special case for the user object not having roles
+        return redirect("/superset/no-access")
+
     if "text/html" in request.accept_mimetypes and not config["DEBUG"]:
         path = files("superset") / "static/assets/500.html"
         return send_file(path, max_age=0), 500
@@ -730,3 +746,9 @@ def apply_http_headers(response: Response) -> Response:
         if k not in response.headers:
             response.headers[k] = v
     return response
+
+@superset_app.route("/superset/404")
+def custom_404_page() -> FlaskResponse:
+    """Custom 404 page route to prevent infinite redirects"""
+    path = files("superset") / "static/assets/404.html"
+    return send_file(path, max_age=0), 404

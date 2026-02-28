@@ -45,6 +45,8 @@ from superset.utils.core import (
     is_adhoc_metric,
     json_int_dttm_ser,
     QueryObjectFilterClause,
+    Selector,
+    KorusExportInfo,
 )
 from superset.utils.hashing import md5_sha_from_dict
 
@@ -87,6 +89,10 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
     datasource: BaseDatasource | None
     extras: dict[str, Any]
     filter: list[QueryObjectFilterClause]
+    selectors: list[Selector]
+    korus_export_info: KorusExportInfo | None
+    rls_restriction: dict[str, Any]
+    group_by_period: bool | None
     from_dttm: datetime | None
     granularity: str | None
     inner_from_dttm: datetime | None
@@ -118,6 +124,10 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         datasource: BaseDatasource | None = None,
         extras: dict[str, Any] | None = None,
         filters: list[QueryObjectFilterClause] | None = None,
+        selectors: list[Selector] | None = None,
+        korus_export_info: KorusExportInfo | None = None,
+        rls_restriction: dict[str, Any] | None = None,
+        group_by_period: bool | None = None,
         granularity: str | None = None,
         is_rowcount: bool = False,
         is_timeseries: bool | None = None,
@@ -141,6 +151,10 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         self.datasource = datasource
         self.extras = extras or {}
         self.filter = filters or []
+        self.selectors = selectors or []
+        self.korus_export_info = korus_export_info or []
+        self.rls_restriction = rls_restriction or {}
+        self.group_by_period = group_by_period or False
         self.granularity = granularity
         self.is_rowcount = is_rowcount
         self._set_is_timeseries(is_timeseries)
@@ -319,6 +333,10 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             "columns": self.columns,
             "extras": self.extras,
             "filter": self.filter,
+            "selectors": self.selectors,
+            "korus_export_info": self.korus_export_info,
+            "rls_restriction": self.rls_restriction,
+            "group_by_period": self.group_by_period,
             "from_dttm": self.from_dttm,
             "granularity": self.granularity,
             "inner_from_dttm": self.inner_from_dttm,
@@ -415,6 +433,18 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             # datasource or database do not exist
             pass
 
+        if getattr(getattr(self, "datasource", None), "is_json_dataset", False):
+            selected_metrics = self.metrics or []
+            
+            if selected_metrics:
+                facts_mapping = self.datasource.get_facts_mapping_for_metrics(selected_metrics)
+
+                if facts_mapping:
+                    facts_str = str(sorted(
+                        (f.get("fact_name"), f.get("fact_formula")) for f in facts_mapping
+                    ))
+                    cache_dict["facts_mapping"] = facts_str
+        
         return md5_sha_from_dict(cache_dict, default=json_int_dttm_ser, ignore_nan=True)
 
     def exec_post_processing(self, df: DataFrame) -> DataFrame:

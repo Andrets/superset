@@ -14,23 +14,31 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from typing import Union
+
 from flask_babel import lazy_gettext as _
-from sqlalchemy import not_, or_
+from sqlalchemy import not_, or_, and_
 from sqlalchemy.orm.query import Query
 
 from superset.connectors.sqla.models import SqlaTable
 from superset.views.base import BaseFilter
-
+from superset.constants import JSON_PREFIX
 
 class DatasetIsNullOrEmptyFilter(BaseFilter):  # pylint: disable=too-few-public-methods
     name = _("Null or Empty")
     arg_name = "dataset_is_null_or_empty"
 
-    def apply(self, query: Query, value: bool) -> Query:
+    def apply(self, query: Query, value: Union[bool, str]) -> Query:
+        if value == "json":
+            return query.filter(SqlaTable.sql.like(f"{JSON_PREFIX}%"))
+
         filter_clause = or_(SqlaTable.sql.is_(None), SqlaTable.sql == "")
 
         if not value:
-            filter_clause = not_(filter_clause)
+            filter_clause = and_(
+                not_(filter_clause),
+                not_(SqlaTable.sql.like(f"{JSON_PREFIX}%")),
+            )
 
         return query.filter(filter_clause)
 

@@ -28,7 +28,7 @@ from flask_appbuilder import permission_name
 from flask_appbuilder.api import expose, protect, rison, safe
 from flask_appbuilder.hooks import before_request
 from flask_appbuilder.models.sqla.interface import SQLAInterface
-from flask_babel import gettext, ngettext
+from flask_babel import gettext, ngettext, lazy_gettext
 from marshmallow import ValidationError
 from werkzeug.wrappers import Response as WerkzeugResponse
 from werkzeug.wsgi import FileWrapper
@@ -78,7 +78,9 @@ from superset.dashboards.schemas import (
     openapi_spec_methods_override,
     thumbnail_query_schema,
 )
-from superset.extensions import event_logger
+from superset.extensions import db, event_logger
+from superset.korus_plugin.korus_custom_filters import DashboardKorusAccessFilter
+from superset.korus_plugin import custom_models as km
 from superset.models.dashboard import Dashboard
 from superset.models.embedded_dashboard import EmbeddedDashboard
 from superset.tasks.thumbnails import cache_dashboard_thumbnail
@@ -97,6 +99,9 @@ from superset.views.filters import (
     BaseFilterRelatedUsers,
     FilterRelatedOwners,
 )
+
+import superset.korus_plugin.korus_custom_filters as kf
+
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +150,7 @@ class DashboardRestApi(BaseSupersetModelRestApi):
         "set_embedded",
         "delete_embedded",
         "thumbnail",
+        "custom_image",
         "copy_dash",
     }
     resource_name = "dashboard"
@@ -176,6 +182,8 @@ class DashboardRestApi(BaseSupersetModelRestApi):
         "created_by.id",
         "created_by.last_name",
         "dashboard_title",
+        "dashboard_description",
+        "dashboard_image_url",
         "owners.id",
         "owners.first_name",
         "owners.last_name",
@@ -241,6 +249,7 @@ class DashboardRestApi(BaseSupersetModelRestApi):
 
     base_filters = [
         ["id", DashboardAccessFilter, lambda: []],
+        ["korus", DashboardKorusAccessFilter, kf.test_lambda],
     ]
 
     order_rel_fields = {
@@ -746,7 +755,7 @@ class DashboardRestApi(BaseSupersetModelRestApi):
         requested_ids = kwargs["rison"]
 
         timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-        root = f"dashboard_export_{timestamp}"
+        root = f"{gettext('dashboard')}_{gettext('export')}_{timestamp}"
         filename = f"{root}.zip"
 
         buf = BytesIO()
@@ -770,6 +779,88 @@ class DashboardRestApi(BaseSupersetModelRestApi):
         if token := request.args.get("token"):
             response.set_cookie(token, "done", max_age=600)
         return response
+
+    @expose("/<pk>/custom_image/", methods=("GET",))
+    @protect()
+    @safe
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.custom_image",
+        log_to_statsd=False,
+    )
+    def custom_image(self, pk: int) -> WerkzeugResponse:
+        """Get dashboard's custom uploaded image.
+        ---
+        get:
+          summary: Get dashboard's custom image
+          description: >-
+            Returns the custom image uploaded by user for this dashboard.
+          parameters:
+          - in: path
+            schema:
+              type: integer
+            name: pk
+            description: Dashboard ID
+          responses:
+            200:
+              description: Dashboard custom image
+              content:
+               image/png:
+                 schema:
+                   type: string
+                   format: binary
+               image/jpeg:
+                 schema:
+                   type: string
+                   format: binary
+               image/gif:
+                 schema:
+                   type: string
+                   format: binary
+            401:
+              $ref: '#/components/responses/401'
+            404:
+              $ref: '#/components/responses/404'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        import base64
+        
+        # Проверяем что дашборд существует (без проверки прав доступа)
+        dashboard = db.session.query(Dashboard).filter(Dashboard.id == pk).first()
+        if not dashboard:
+            return self.response_404()
+        
+        # Получаем картинку из БД
+        desc_record = (
+            db.session.query(km.DashboardDescription)
+            .filter(km.DashboardDescription.id_dashboard == pk)
+            .first()
+        )
+        
+        if not desc_record or not desc_record.image:
+            return self.response_404()
+        
+        try:
+            # Декодируем base64
+            image_data = base64.b64decode(desc_record.image, validate=True)
+            
+            # Определяем MIME тип по magic bytes
+            mime_type = "application/octet-stream"
+            if image_data.startswith(b'\x89PNG\r\n\x1a\n'):
+                mime_type = "image/png"
+            elif image_data.startswith(b'\xff\xd8\xff'):
+                mime_type = "image/jpeg"
+            elif image_data.startswith(b'GIF87a') or image_data.startswith(b'GIF89a'):
+                mime_type = "image/gif"
+            
+            # Возвращаем файл
+            response = Response(image_data, mimetype=mime_type)
+            response.headers["Content-Disposition"] = "inline"
+            response.headers["Cache-Control"] = "public, max-age=86400"
+            return response
+        except Exception as ex:
+            logger.exception("Error serving custom dashboard image")
+            return self.response_500(message=str(ex))
 
     @expose("/<pk>/thumbnail/<digest>/", methods=("GET",))
     @protect()

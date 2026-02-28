@@ -19,8 +19,9 @@ import json
 import logging
 from datetime import datetime
 from io import BytesIO
-from typing import Any
+from typing import Any, Dict
 from zipfile import is_zipfile, ZipFile
+import os
 
 from flask import request, Response, send_file
 from flask_appbuilder.api import expose, protect, rison, safe
@@ -50,7 +51,11 @@ from superset.commands.exceptions import CommandException
 from superset.commands.importers.exceptions import NoValidFilesFoundError
 from superset.commands.importers.v1.utils import get_contents_from_bundle
 from superset.connectors.sqla.models import SqlaTable
-from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
+from superset.constants import (
+    MODEL_API_RW_METHOD_PERMISSION_MAP,
+    RouteMethod,
+    TABLE_COLUMN_TYPE_MAPPING,
+)
 from superset.daos.dataset import DatasetDAO
 from superset.databases.filters import DatabaseFilter
 from superset.datasets.filters import DatasetCertifiedFilter, DatasetIsNullOrEmptyFilter
@@ -66,7 +71,7 @@ from superset.datasets.schemas import (
     GetOrCreateDatasetSchema,
     openapi_spec_methods_override,
 )
-from superset.utils.core import parse_boolean_string
+from superset.utils.core import parse_boolean_string, get_database_by_name
 from superset.views.base import DatasourceFilter
 from superset.views.base_api import (
     BaseSupersetModelRestApi,
@@ -75,10 +80,18 @@ from superset.views.base_api import (
     requires_json,
     statsd_metrics,
 )
+from superset.utils.database import get_example_database
+from superset.extensions import db
 from superset.views.filters import BaseFilterRelatedUsers, FilterRelatedOwners
+from superset.connectors.sqla.models import SqlaTable, TableColumn, SqlMetric
+from sqlalchemy.exc import IntegrityError
+from superset.korus_plugin.custom_models import BiFactList
+
 
 logger = logging.getLogger(__name__)
 
+CLICKHOUSE_DWH_DB = os.environ.get("CLICKHOUSE_DWH_DB")
+CLICKHOUSE_DWH_DB_CONN_NAME = os.environ.get("CLICKHOUSE_DWH_DB_CONN_NAME")
 
 class DatasetRestApi(BaseSupersetModelRestApi):
     datamodel = SQLAInterface(SqlaTable)
@@ -99,6 +112,7 @@ class DatasetRestApi(BaseSupersetModelRestApi):
         "duplicate",
         "get_or_create_dataset",
         "warm_up_cache",
+        "create_json_dataset",
     }
     list_columns = [
         "id",
@@ -277,6 +291,16 @@ class DatasetRestApi(BaseSupersetModelRestApi):
     list_outer_default_load = True
     show_outer_default_load = True
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+    def get_type_mapping(self) -> Dict[str, str]:
+        type_mapping = TABLE_COLUMN_TYPE_MAPPING.copy()
+        facts: list[BiFactList] = db.session.query(BiFactList.ext_code).all()
+        for fact in facts:
+            type_mapping[fact.ext_code] = "FLOAT64"
+        return type_mapping
+
     @expose("/", methods=("POST",))
     @protect()
     @safe
@@ -348,7 +372,7 @@ class DatasetRestApi(BaseSupersetModelRestApi):
     )
     @requires_json
     def put(self, pk: int) -> Response:
-        """Update a dataset.
+        """Update a dataset. (including JSON datasets).
         ---
         put:
           summary: Update a dataset
@@ -402,18 +426,92 @@ class DatasetRestApi(BaseSupersetModelRestApi):
             item = self.edit_model_schema.load(request.json)
         # This validates custom Schema with custom validations
         except ValidationError as error:
-            return self.response_400(message=error.messages)
+            return self.response(400, message=error.messages)
+
         try:
+            # Проверяем, что мы обновляем JSON датасет
+            dataset = DatasetDAO.find_by_id(pk)
+            if not dataset:
+                return self.response(404)
+            is_json_dataset = dataset.kind == "json"
+            json_content = request.json.get('json_content')
+
+            sql_data = request.json.get('sql')
+            is_json_in_sql = sql_data and ((sql_data.strip().startswith('{') and sql_data.strip().endswith('}')) or sql_data.strip().startswith('json:'))
+
+            if (is_json_dataset and json_content is not None) or is_json_in_sql:
+                try: 
+                    if json_content is not None:
+                        json_payload = json.loads(json_content)
+
+                        # добавляем com_id в Data_viz
+                        if "com_id" not in json_payload.get("Data_viz", []):
+                          json_payload.setdefault("Data_viz", []).append("com_id")
+
+                        item['sql'] = f"json:{json.dumps(json_payload)}"
+                    elif is_json_in_sql:
+                        json_payload = json.loads(sql_data)
+
+                        # добавляем com_id в Data_viz
+                        if "com_id" not in json_payload.get("Data_viz", []):
+                          json_payload.setdefault("Data_viz", []).append("com_id")
+
+                        item['sql'] = f"json:{json.dumps(json_payload)}"
+                except json.JSONDecodeError as e:
+                    return self.response(422, message=f"Invalid JSON content: {str(e)}")
+
             changed_model = UpdateDatasetCommand(pk, item, override_columns).run()
-            if override_columns:
+            
+            if (is_json_dataset and json_content is not None) or is_json_in_sql:
+                try:
+                  if json_content is not None:
+                      json_payload = json.loads(json_content)
+                  elif is_json_in_sql:
+                      json_payload = json.loads(sql_data)
+
+                  # удаляем все столбцы из таблицы
+                  db.session.query(TableColumn).filter_by(table_id=dataset.id).delete()
+
+                  all_columns = (
+                      json_payload.get("Rows", []) +
+                      json_payload.get("Columns", []) +
+                      json_payload.get("Data_viz", [])
+                  )
+                  facts = json_payload.get("Facts", [])
+                  
+                  for fact in facts:
+                      # если факт не базовый, то добавляем его в all_columns
+                      if fact not in all_columns:
+                          all_columns.append(fact)
+
+                  for col_name in all_columns:
+                      col_type = self.get_type_mapping().get(col_name, "STRING")
+                      column = TableColumn(
+                          column_name=col_name,
+                          type=col_type,
+                          table_id=dataset.id,
+                          is_dttm=False,
+                          filterable=True,
+                          groupby=True,
+                          is_active=True,
+                      )
+                      db.session.add(column)
+
+                  db.session.commit()
+
+                except Exception as e:
+                  db.session.rollback()
+                  return self.response(500, message=f"Internal error: {str(e)}")
+            
+            elif override_columns:
                 RefreshDatasetCommand(pk).run()
             response = self.response(200, id=changed_model.id, result=item)
         except DatasetNotFoundError:
-            response = self.response_404()
+            response = self.response(404)
         except DatasetForbiddenError:
-            response = self.response_403()
+            response = self.response(403)
         except DatasetInvalidError as ex:
-            response = self.response_422(message=ex.normalized_messages())
+            response = self.response(422, message=ex.normalized_messages())
         except DatasetUpdateFailedError as ex:
             logger.error(
                 "Error updating model %s: %s",
@@ -421,7 +519,7 @@ class DatasetRestApi(BaseSupersetModelRestApi):
                 str(ex),
                 exc_info=True,
             )
-            response = self.response_422(message=str(ex))
+            response = self.response(422, message=str(ex))
         return response
 
     @expose("/<pk>", methods=("DELETE",))
@@ -1048,3 +1146,105 @@ class DatasetRestApi(BaseSupersetModelRestApi):
             return self.response(200, result=result)
         except CommandException as ex:
             return self.response(ex.status, message=ex.message)
+    
+    @expose("/create_json_dataset", methods=("POST",))
+    @safe
+    def create_json_dataset(self) -> Response:
+        """
+        post:
+          summary: Create a virtual JSON-based dataset
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  type: object
+                  properties:
+                    table_name:
+                      type: string
+                    json_payload:
+                      type: object
+        """
+        try:
+            json_body = request.get_json(silent=True)
+            if json_body is None:
+                return self.response(400, message="Invalid JSON payload")
+
+            table_name = json_body.get("table_name")
+            json_payload = json_body.get("json_payload")
+
+            if not table_name or not json_payload:
+                return self.response(400, message="Missing 'table_name' or 'json_payload'")
+            
+            allowed_keys = {"Rows", "Columns", "Facts", "Data_viz"}
+            filtered_payload = {
+                key: json_payload.get(key, []) 
+                for key in allowed_keys
+            }
+
+            # временный ключ для теста измененного sql для json датасета
+            filtered_payload["new_json"] = "True" #json_payload.get("New_json", "False")
+
+            # добавляем com_id в Data_viz
+            data_viz = filtered_payload.get("Data_viz")
+
+            if not isinstance(data_viz, list):
+              filtered_payload["Data_viz"] = ["com_id"]
+            elif "com_id" not in data_viz:
+              filtered_payload["Data_viz"].append("com_id")
+
+            # получаем id БД по имени
+            database_id = get_database_by_name(CLICKHOUSE_DWH_DB_CONN_NAME)
+
+            table = SqlaTable(
+                table_name=table_name,
+                schema=CLICKHOUSE_DWH_DB,
+                database_id=database_id,
+                sql=f"json:{json.dumps(filtered_payload)}"
+            )
+
+            db.session.add(table)
+            db.session.flush()
+
+            all_columns = (
+                # !!! УБРАТЬ Rows и Columns из параметров ЧАРТА! не иметь возможности их использовать в чарте, только при генерации sql
+                json_payload.get("Rows", []) + 
+                json_payload.get("Columns", []) +
+                filtered_payload.get("Data_viz", [])
+            )
+            facts = json_payload.get("Facts", [])
+            
+            for fact in facts:
+                # если факт не базовый, то добавляем его в all_columns
+                if fact not in all_columns:
+                    all_columns.append(fact)
+
+            created_columns = {}
+
+            for col_name in all_columns:
+                col_type = self.get_type_mapping().get(col_name, "STRING")
+                column = TableColumn(
+                    column_name=col_name,
+                    type=col_type,
+                    table_id=table.id,
+                    is_dttm=False,
+                    filterable=True,
+                    groupby=True,
+                    is_active=True,
+                )
+                db.session.add(column)
+                created_columns[col_name] = col_type
+
+            db.session.commit()
+
+            return self.response(200, result={
+                "table_id": table.id,
+                "table_name": table_name,
+                "columns_created": created_columns
+            })
+        except IntegrityError:
+            db.session.rollback()
+            return self.response(409, message="Dataset already exists")
+        except Exception as e:
+            db.session.rollback()
+            return self.response(500, message=f"Internal error: {str(e)}")

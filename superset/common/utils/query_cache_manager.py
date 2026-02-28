@@ -65,6 +65,8 @@ class QueryCacheManager:
         cache_dttm: str | None = None,
         cache_value: dict[str, Any] | None = None,
         sql_rowcount: int | None = None,
+        facts_mapping: list[dict] | None = None,
+        selected_period: dict[str, Any] | None = None,
     ) -> None:
         self.df = df
         self.query = query
@@ -81,6 +83,8 @@ class QueryCacheManager:
         self.cache_dttm = cache_dttm
         self.cache_value = cache_value
         self.sql_rowcount = sql_rowcount
+        self.facts_mapping = facts_mapping or []
+        self.selected_period = selected_period or {}
 
     # pylint: disable=too-many-arguments
     def set_query_result(
@@ -92,6 +96,8 @@ class QueryCacheManager:
         timeout: int | None = None,
         datasource_uid: str | None = None,
         region: CacheRegion = CacheRegion.DEFAULT,
+        facts_mapping: list[dict] | None = None,
+        selected_period: dict[str, Any] | None = None,
     ) -> None:
         """
         Set dataframe of query-result to specific cache region
@@ -106,6 +112,8 @@ class QueryCacheManager:
             self.df = query_result.df
             self.sql_rowcount = query_result.sql_rowcount
             self.annotation_data = {} if annotation_data is None else annotation_data
+            self.facts_mapping = facts_mapping or []
+            self.selected_period = selected_period or {}
 
             if self.status != QueryStatus.FAILED:
                 stats_logger.incr("loaded_from_source")
@@ -121,6 +129,8 @@ class QueryCacheManager:
                 "rejected_filter_columns": self.rejected_filter_columns,
                 "annotation_data": self.annotation_data,
                 "sql_rowcount": self.sql_rowcount,
+                "facts_mapping": self.facts_mapping,
+                "selected_period": self.selected_period,
             }
             if self.is_loaded and key and self.status != QueryStatus.FAILED:
                 self.set(
@@ -176,6 +186,8 @@ class QueryCacheManager:
                     cache_value["dttm"] if cache_value is not None else None
                 )
                 query_cache.cache_value = cache_value
+                query_cache.facts_mapping = cache_value.get("facts_mapping", []) 
+                query_cache.selected_period = cache_value.get("selected_period", {})
                 stats_logger.incr("loaded_from_cache")
             except KeyError as ex:
                 logger.exception(ex)

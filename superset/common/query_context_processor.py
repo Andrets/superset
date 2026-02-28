@@ -44,6 +44,7 @@ from superset.exceptions import (
     InvalidPostProcessingError,
     QueryObjectValidationError,
     SupersetException,
+    SupersetSecurityException,
 )
 from superset.extensions import cache_manager, security_manager
 from superset.models.helpers import QueryResult
@@ -63,10 +64,33 @@ from superset.utils.core import (
     normalize_dttm_col,
     TIME_COMPARISON,
 )
+from superset.constants import (
+    NO_SELECTOR, 
+    PERIOD_MAPPING_SELECTOR,
+    PERIOD_DEFINITIONS,
+    COMPARISON_PERIOD_TYPES,
+    PERIOD_COLUMN_NAME,
+    EXCEL_EXPORT_PERIOD_COL_NAME,
+    PERIOD_DATASET_NAME, 
+    PERIOD_DATASET_TYPE,
+    FACT_ID_PREFIX,
+    PRODUCT_COLUMN,
+    FULLDESC_COLUMN,
+    PROD_NAME_COLUMN,
+    REGEX_FACT_NAME
+)
 from superset.utils.date_parser import get_past_or_future, normalize_time_delta
 from superset.utils.pandas_postprocessing.utils import unescape_separator
 from superset.views.utils import get_viz
 from superset.viz import viz_types
+
+from superset.korus_plugin.korus_export_enum import ExcelExportDictKey
+from superset.korus_plugin.korus_export_excel import df_to_excel as korus_df_to_excel
+from superset.korus_plugin.korus_export_excel_data_process import korus_excel_export_get_viz_params, korus_excel_export_get_data_df, korus_extract_excel_headers_from_query_object
+from superset.daos.datasource import DatasourceDAO
+from superset.daos.exceptions import DatasourceNotFound, DatasourceTypeNotSupportedError
+from superset.korus_plugin.custom_models import BiFactList
+from superset.extensions import db
 
 if TYPE_CHECKING:
     from superset.common.query_context import QueryContext
@@ -155,6 +179,26 @@ class QueryContextProcessor:
 
                 query_result = self.get_query_result(query_obj)
                 annotation_data = self.get_annotation_data(query_obj)
+
+                period_list = getattr(self._qc_datasource, '_period_list', None)
+                comparison_period_list = getattr(self._qc_datasource, '_comparison_period_list', None)
+
+                if period_list and len(period_list) > 0:
+                    current_idx = len(period_list) - 1
+
+                    selected_period = {
+                        "period": period_list[current_idx] if period_list[current_idx] else [],
+                        "comparison_period": (
+                            comparison_period_list[current_idx]
+                            if comparison_period_list 
+                            and current_idx < len(comparison_period_list) 
+                            and comparison_period_list[current_idx]
+                            else []
+                        )
+                    }
+                else:
+                    selected_period = {}
+
                 cache.set_query_result(
                     key=cache_key,
                     query_result=query_result,
@@ -163,7 +207,10 @@ class QueryContextProcessor:
                     timeout=self.get_cache_timeout(),
                     datasource_uid=self._qc_datasource.uid,
                     region=CacheRegion.DATA,
+                    facts_mapping=getattr(self._qc_datasource, '_facts_mapping', []),
+                    selected_period=selected_period,
                 )
+            
             except QueryObjectValidationError as ex:
                 cache.error_message = str(ex)
                 cache.status = QueryStatus.FAILED
@@ -171,12 +218,14 @@ class QueryContextProcessor:
         # the N-dimensional DataFrame has converted into flat DataFrame
         # by `flatten operator`, "comma" in the column is escaped by `escape_separator`
         # the result DataFrame columns should be unescaped
+
         label_map = {
             unescape_separator(col): [
                 unescape_separator(col) for col in re.split(r"(?<!\\),\s", col)
             ]
             for col in cache.df.columns.values
         }
+
         cache.df.columns = [unescape_separator(col) for col in cache.df.columns.values]
 
         return {
@@ -198,6 +247,8 @@ class QueryContextProcessor:
             "from_dttm": query_obj.from_dttm,
             "to_dttm": query_obj.to_dttm,
             "label_map": label_map,
+            "facts_mapping": cache.facts_mapping,
+            "selected_period": cache.selected_period,
         }
 
     def query_cache_key(self, query_obj: QueryObject, **kwargs: Any) -> str | None:
@@ -252,17 +303,138 @@ class QueryContextProcessor:
                 query += ";\n\n".join(queries)
                 query += ";\n\n"
 
-            # Re-raising QueryObjectValidationError
-            try:
-                df = query_object.exec_post_processing(df)
-            except InvalidPostProcessingError as ex:
-                raise QueryObjectValidationError(ex.message) from ex
+            # если json датасет, то не делаем post processing датафрейма передаваемого в кэш
+            if not getattr(query_context.datasource, 'is_json_dataset', False):
+                # Re-raising QueryObjectValidationError
+                if query_object.selectors:
+                    for selector in query_object.selectors:
+                        if selector['type_selector'] == "Fact":
+                            selected_fact = selector.get("selected_fact", None)
+                            if not selected_fact or selected_fact == NO_SELECTOR:
+                                continue
+                            sql_expression, label = query_context.datasource.get_fact_from_datasource(
+                                datasource_id=selected_fact['datasource_id'],
+                                datasource_type=selected_fact['datasource_type'],
+                                row_id=selected_fact['row_id'],
+                                column=selected_fact['column']
+                            )
+                            
+                            if query_object.post_processing:
+                                for post_process in query_object.post_processing:
+                                    operation = post_process.get("operation")
+                                    if not operation:
+                                        raise InvalidPostProcessingError(
+                                            _("`operation` property of post processing object undefined")
+                                        )
+                                    elif operation == "pivot":
+                                        post_process["options"]["aggregates"] = {
+                                            label: {
+                                                "operator": "mean"
+                                            }
+                                        }
+                        # обработка кейсов Базового Конструктора Продуктов
+                        elif selector['type_selector'] in ["Product", "100_Product"]:
+                            selected_products = selector.get("selected_products", []) or selector.get("selected_products_100", [])
+
+                            #проверим, явлеется ли selected_products списком списков, те результатом выбора Базового Конструктора Продуктов
+                            if selected_products and isinstance(selected_products[0], list):
+                                df = self._modify_product_dataframe(df, query_object)
+                            
+                try:
+                    df = query_object.exec_post_processing(df)
+                except InvalidPostProcessingError as ex:
+                    raise QueryObjectValidationError(ex.message) from ex
 
         result.df = df
         result.query = query
         result.from_dttm = query_object.from_dttm
         result.to_dttm = query_object.to_dttm
         return result
+    
+    def _get_metric_aggregations(self, query_object: QueryObject) -> dict[str, str]: # Базовый Конструктор Продуктов
+        """Extract original aggregation functions for each metric"""
+        metric_agg_map = {}
+
+        if hasattr(query_object, 'metrics') and query_object.metrics:
+            for metric in query_object.metrics:
+                if isinstance(metric, str):
+                    metric_agg_map[metric] = 'sum'
+                elif isinstance(metric, dict):
+                    if metric.get('expressionType') == 'SIMPLE':
+                        agg_func = metric.get('aggregate', 'sum').lower()
+                        label = metric.get('label') or f"{agg_func}({metric.get('column', {}).get('column_name', '')})"
+                        metric_agg_map[label] = agg_func
+                    elif metric.get('expressionType') == 'SQL':
+                        label = metric.get('label', 'metric')
+                        metric_agg_map[label] = 'sum'
+
+        return metric_agg_map
+    
+    def _modify_product_dataframe(self, df: pd.DataFrame, query_object: QueryObject) -> pd.DataFrame: # Базовый Конструктор Продуктов
+        """Modify DataFrame columns when Product and 100Product selectors have nested list structure"""
+
+        df = df.copy()
+
+        # получаем словарь с агрегациями для метрик
+        metric_agg_map = self._get_metric_aggregations(query_object)
+
+        # собираем измерения и метрики в отдельные переменные, чтобы cгруппировать их
+        dimension_cols = []
+        # берем колонки группировки для пополнения dimension_cols
+        if hasattr(query_object, 'groupby') and query_object.groupby:
+            dimension_cols.extend([col for col in query_object.groupby if col in df.columns])
+        else:
+            dimension_cols.extend([col for col in df.columns if col not in metric_agg_map])
+
+        if not dimension_cols:
+            return df
+    
+        # заменяем значения PRODUCT_COLUMN на пустое значение для группировки метрик
+        if PRODUCT_COLUMN in df.columns:
+            df[PRODUCT_COLUMN] = ''  # заменим значения колонки на пустое значение для группировки метрик
+        
+        # выбираем последний элемент fulldesc, если эта колонка выбрана на чарте
+        if FULLDESC_COLUMN in df.columns:
+            temp = df[FULLDESC_COLUMN].astype(str).str.replace('|-|', '  ')
+            prod_name_short = temp.str.split(r'  ', regex=True).str[-1]
+        
+            df[FULLDESC_COLUMN] = prod_name_short
+
+            for name_col in [PROD_NAME_COLUMN.lower()]:
+                if name_col in df.columns:
+                    df[name_col] = prod_name_short
+        # else: # если FULLDESC_COLUMN нет в df, следовательно, и на чарте, то покажем ошибку
+        #     raise ValueError (f"Поместите поле {FULLDESC_COLUMN} на Чарт")
+
+        # если нет метрик, то берем все числовые колонки
+        if metric_agg_map:
+            agg_dict = {}
+
+            for col in df.columns:
+                if col in metric_agg_map:
+                    agg_func = metric_agg_map[col]
+                    # Маппим агрегации из superset с pandas функциями
+                    pandas_agg = {
+                        'sum': 'sum',
+                        'avg': 'mean', 
+                        'count': 'sum', # мб ошибки будут
+                        'count_distinct': 'nunique',
+                        'min': 'min',
+                        'max': 'max',
+                    }.get(agg_func, 'sum')
+                    
+                    agg_dict[col] = pandas_agg
+                elif col not in dimension_cols:
+                    agg_dict[col] = 'first'  # для колонок, которые не являются измерениями и не являются метриками
+
+            if agg_dict:
+                try:
+                    result_df = df.groupby(dimension_cols, as_index=False, dropna=False).agg(agg_dict)
+                    return result_df
+                except Exception as e:
+                    raise (f"Re-aggregation failed: {e}")
+        
+        return df
 
     def normalize_df(self, df: pd.DataFrame, query_object: QueryObject) -> pd.DataFrame:
         # todo: should support "python_date_format" and "get_column" in each datasource
@@ -622,19 +794,143 @@ class QueryContextProcessor:
             include_index = not isinstance(df.index, pd.RangeIndex)
             columns = list(df.columns)
             verbose_map = self._qc_datasource.data.get("verbose_map", {})
-            if verbose_map:
-                df.columns = [verbose_map.get(column, column) for column in columns]
+
+            fact_mapping = self._get_fact_names_mapping(columns)
+
+            combined_map = {**verbose_map, **fact_mapping}
+            
+            if combined_map:
+                df.columns = [combined_map.get(column, column) for column in columns]
 
             result = None
             if self._query_context.result_format == ChartDataResultFormat.CSV:
                 result = csv.df_to_escaped_csv(
                     df, index=include_index, **config["CSV_EXPORT"]
                 )
+            
             elif self._query_context.result_format == ChartDataResultFormat.XLSX:
-                result = excel.df_to_excel(df, **config["EXCEL_EXPORT"])
+                engine_options = config["EXCEL_EXPORT"][ExcelExportDictKey.ENGINE]
+                data_df, header_df = self._korus_prepare_excel_export(df)
+                result = korus_df_to_excel(data_df, header_df, **engine_options)
+
             return result or ""
 
         return df.to_dict(orient="records")
+
+    def _get_fact_names_mapping(self, columns: list[str]) -> dict[str, str]:
+        """
+        Gets fact names mapping for columns
+
+        Args:
+            columns: list of columns
+
+        Returns:
+            dict of fact names mapping for columns
+        """
+        ext_codes = set()
+        for column in columns:
+            match = re.match(REGEX_FACT_NAME, column)
+            if match:
+                ext_codes.add(match.group(2))
+            else:
+                ext_codes.add(column)
+
+        fact_names = self._get_fact_names_by_codes(list(ext_codes))
+
+        fact_mapping = {}
+        for column in columns:
+            match = re.match(REGEX_FACT_NAME, column)
+            ext_code = match.group(2) if match else column
+            if ext_code in fact_names:
+                fact_mapping[column] = fact_names[ext_code]
+        
+        return fact_mapping
+    
+    def _get_fact_names_by_codes(self, ext_codes: list[str]) -> dict[str, str]:
+        """
+        Gets fact names by ext_codes from BiFactList table
+
+        Args:
+            ext_codes: list of ext_codes
+
+        Returns:
+            dict of fact names by ext_codes
+        """
+        facts: list[BiFactList] = db.session.query(BiFactList).filter(
+            BiFactList.ext_code.in_(ext_codes)
+        ).all()
+        
+        fact_names = {}
+        for fact in facts:
+            russian_name = fact.sdesc_ru or fact.ldesc_ru
+            if russian_name:
+                fact_names[fact.ext_code] = russian_name
+            
+        return fact_names
+
+    def _korus_prepare_excel_export(self, df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+        def _get_period_datasource() -> BaseDatasource:
+            from superset.utils.core import get_dataset_by_name
+
+            period_datasource_id = get_dataset_by_name(PERIOD_DATASET_NAME)
+            period_datasource_type = PERIOD_DATASET_TYPE
+            period_datasource = None
+            try:
+                period_datasource = DatasourceDAO.get_datasource(
+                    datasource_type = DatasourceType(period_datasource_type),
+                    datasource_id = int(period_datasource_id),
+                )
+                period_datasource.raise_for_access()
+            except ValueError:
+                raise ValueError(f"Invalid datasource type: {period_datasource_type}")
+            except DatasourceTypeNotSupportedError as ex:
+                raise DatasourceTypeNotSupportedError(ex.message)
+            except DatasourceNotFound as ex:
+                raise DatasourceNotFound(ex.message)
+            except SupersetSecurityException as ex:
+                raise SupersetSecurityException(ex.message)
+            
+            return period_datasource
+        
+        # параметры
+        header_options = config["EXCEL_EXPORT"][ExcelExportDictKey.HEADER]
+        headers = []
+        query_context = self._query_context
+        form_data = {}
+        dataframe_sorting = {}
+        viz_type = "none"
+
+        # извлекаем заголовки из селекторов
+        try:
+            # итерируем queries, извлекаем список заголовков и словарь сортировки датафрейма
+            if self._query_context.queries:
+                period_datasource = _get_period_datasource()
+                for query in self._query_context.queries:
+                    headers, dataframe_sorting = korus_extract_excel_headers_from_query_object(query, header_options, period_datasource)
+
+        except Exception as err:
+            import traceback
+            tb = traceback.format_exc()
+            error_text = f"error message: {err} , traceback: {tb}"
+            headers = [{
+                        'Name' : "Ошибка:",
+                        'Value' : error_text,
+                        'Sort' : 1
+            }]
+
+        header_df = pd.DataFrame(headers).sort_values(by='Sort')
+
+        # обрабатываем датафрейм с данными вижуала
+        if query_context.form_data:
+            form_data = query_context.form_data
+            viz_type = query_context.form_data.get("viz_type", "none")
+            # добавим в форм_дату параметры сортировки датафрейма
+            form_data["excelDataframeSorting"] = dataframe_sorting
+        
+        viz_params =  korus_excel_export_get_viz_params(viz_type, form_data)
+        data_df = korus_excel_export_get_data_df(df, viz_type, viz_params)
+
+        return (data_df, header_df[['Name', 'Value']])
 
     def get_payload(
         self,
@@ -642,6 +938,15 @@ class QueryContextProcessor:
         force_cached: bool = False,
     ) -> dict[str, Any]:
         """Returns the query results with both metadata and data"""
+
+        datasource = self._query_context.datasource
+        if getattr(datasource, "is_json_dataset", False):
+            from superset.connectors.sqla.models import SqlaTable
+
+            if isinstance(datasource, SqlaTable):
+                datasource.reset_facts_mapping_state()
+                datasource._virtual_table_data = []
+                datasource._virtual_table_colnames = []
 
         # Get all the payloads from the QueryObjects
         query_results = [
