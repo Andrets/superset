@@ -2,6 +2,33 @@ apiVersion: v1
 entries:
   superset:
   - apiVersion: v2
+    appVersion: 6.1.0
+    created: "2026-12-10T11:19:38.046805153Z"
+    dependencies:
+    - condition: postgresql.enabled
+      name: postgresql
+      repository: oci://registry-1.docker.io/bitnamicharts
+      version: 16.7.27
+    - condition: redis.enabled
+      name: redis
+      repository: oci://registry-1.docker.io/bitnamicharts
+      version: 17.9.4
+    deprecated: true
+    description: Apache Superset is a modern, enterprise-ready business intelligence
+      web application
+    digest: ea462b5e3c469934ac9cc236893fb356773ff36ad76bfe0562b56c2cb968c0dd
+    home: https://superset.apache.org/
+    icon: https://artifacthub.io/image/68c1d717-0e97-491f-b046-754e46f46922@2x
+    keywords:
+    - business intelligence
+    - data science
+    name: superset
+    sources:
+    - https://github.com/apache/superset
+    urls:
+    - https://github.com/Andrets/superset/releases/download/superset-helm-chart-0.23.0/superset-0.23.0.tgz
+    version: 0.23.0
+  - apiVersion: v2
     appVersion: 5.0.0
     created: "2026-01-21T21:02:28.979515464Z"
     dependencies:
@@ -2866,4 +2893,4 @@ entries:
     urls:
     - https://github.com/apache/superset/releases/download/superset-helm-chart-0.1.1/superset-0.1.1.tgz
     version: 0.1.1
-generated: "2026-01-21T21:02:28.979789468Z"
+generated: "2026-12-10T11:19:38.04709037Z"
